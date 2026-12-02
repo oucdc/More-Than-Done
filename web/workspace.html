@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#171816">
+    <meta name="theme-color" content="#f7f9f8">
     <link rel="icon" href="data:,">
     <title>More Than Done · 学习工作台</title>
     <link rel="stylesheet" href="/workspace-assets/workspace.css">
@@ -12,19 +12,28 @@
     <script src="/workspace-assets/workspace.js" defer></script>
   </head>
   <body>
+    <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+      <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.5C9 4.6 5.7 4.3 3 5v13c3-.7 6-.2 9 1.5 3-1.7 6-2.2 9-1.5V5c-2.7-.7-6-.4-9 1.5Zm0 0v13"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+      <symbol id="i-sprout" viewBox="0 0 24 24"><path d="M12 21v-7C12 8 16 4 21 4c0 6-3 10-9 10Zm0 3C6 17 3 13 3 8c5 0 9 3 9 9Z"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="m8 12 3 3 5-6"/></symbol>
+      <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10h14V9m-10 4h6"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 7h5m4 0h9M3 17h10m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+      <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+    </svg>
     <div class="app-shell">
-      <aside class="sidebar">
+      <aside class="sidebar" id="project-sidebar" aria-label="项目与对话" tabindex="-1">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true"><img src="/workspace-assets/MTD.svg" alt=""></div>
           <div class="brand-copy">
             <strong>More Than Done</strong>
-            <span>LEARNING WORKSPACE</span>
           </div>
         </div>
 
         <button class="new-chat" id="new-chat" type="button">
           <span class="plus" aria-hidden="true">＋</span>
-          <span>新学习对话</span>
+          <span>新对话</span>
           <kbd>Ctrl K</kbd>
         </button>
 
@@ -40,10 +49,10 @@
         </div>
 
         <div class="sidebar-footer">
-          <button class="settings-button" id="open-portfolio" type="button"><span aria-hidden="true">◇</span><span>我的能力证据册</span></button>
-          <button class="settings-button" id="open-archived" type="button"><span aria-hidden="true">▣</span><span>已归档</span><span id="archived-count"></span></button>
+          <button class="settings-button" id="open-portfolio" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#i-book"/></svg><span>我的能力证据册</span></button>
+          <button class="settings-button" id="open-archived" type="button"><svg class="ui-icon" aria-hidden="true"><use href="#i-archive"/></svg><span>已归档</span><span id="archived-count"></span></button>
           <button class="settings-button" id="open-settings" type="button">
-            <span aria-hidden="true">⚙</span>
+            <svg class="ui-icon" aria-hidden="true"><use href="#i-settings"/></svg>
             <span>设置与权限</span>
           </button>
           <div class="api-status" id="api-status">正在读取配置…</div>
@@ -52,18 +61,23 @@
 
       <main class="main">
         <header class="topbar">
-          <button class="panel-toggle sidebar-toggle" id="toggle-sidebar" type="button" aria-label="展开项目列表" aria-expanded="false">☰</button>
-          <div class="project-context">
-            <div class="project-line">
-              <span class="project-dot" aria-hidden="true"></span>
-              <strong id="project-name">项目</strong>
-              <span class="project-badge" id="conversation-time"></span>
+          <div class="topbar-project">
+            <button class="panel-toggle sidebar-toggle" id="toggle-sidebar" type="button" aria-label="项目列表" aria-controls="project-sidebar" aria-expanded="false"><svg class="ui-icon" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+            <div class="project-context">
+              <div class="project-line">
+                <strong id="project-name">项目</strong>
+                <span class="project-badge" id="conversation-time"></span>
+              </div>
+              <div class="project-path" id="project-path"></div>
             </div>
-            <div class="project-path" id="project-path"></div>
+          </div>
+          <div class="agent-mode-switch" role="group" aria-label="对话模式">
+            <button id="mode-teach" type="button" data-agent-mode="teach" aria-pressed="true"><span class="mode-glyph" aria-hidden="true"></span>带我学会</button>
+            <button id="mode-do" type="button" data-agent-mode="do" aria-pressed="false"><span class="mode-glyph" aria-hidden="true"></span>帮我完成</button>
           </div>
 
           <div class="topbar-actions">
-            <button class="panel-toggle lesson-toggle" id="toggle-lesson" type="button" aria-expanded="false">学习导航</button>
+            <button class="panel-toggle lesson-toggle" id="toggle-lesson" type="button" aria-expanded="false" aria-controls="progress-sidebar">学习导航</button>
             <label class="control">
               <span>模型</span>
               <select id="model-select" aria-label="选择模型"></select>
@@ -81,30 +95,40 @@
         <div class="dialogue-column">
         <div class="chat-viewport" id="chat-viewport">
           <div class="chat" id="chat">
-            <section class="welcome empty-project-state" id="empty-project-state" aria-labelledby="empty-project-heading" hidden>
-              <div class="welcome-mark" aria-hidden="true">▱</div>
-              <div class="welcome-eyebrow">YOUR LEARNING WORKSPACE</div>
-              <h1 id="empty-project-heading">暂无项目</h1>
-              <p>先选择一个文件夹作为工作区，再开始学习对话。你也可以从左下角恢复已归档的项目。</p>
-              <button class="button primary empty-project-create" id="create-first-project" type="button">创建项目</button>
-            </section>
-            <div class="welcome" id="welcome">
-              <div class="welcome-mark" aria-hidden="true">◈</div>
-              <div class="welcome-eyebrow">DON'T JUST FINISH. LEARN TO DO IT YOURSELF.</div>
-              <h1>从想学会，到自己会做。</h1>
-              <p>说说你的目标。我们把它拆成小步骤：先理解，动手试，得到反馈，再独立完成。</p>
-              <div class="welcome-chips">
-                <button type="button" data-prompt="我想学会读懂这个项目。请先了解我的基础，带我逐步阅读并亲手修改一个小功能。">带我读懂项目</button>
-                <button type="button" data-prompt="我想学会自己定位错误。请从工作区中的一个具体问题开始，引导我观察、提出假设并验证，不要直接替我修好。">教我排查问题</button>
-                <button type="button" data-prompt="我想学一个新技能，请先问我想达到的目标和已有基础，再安排一个能在本机动手的小任务。">开始一项新学习</button>
+            <div class="welcome-stage">
+              <div class="study-still-life" aria-hidden="true">
+                <div class="study-sheet"></div>
+                <div class="study-notebook">
+                  <svg class="cover-mark" viewBox="43 50 165 150" fill="none" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M64 178V89L98 121 M189 68V178" stroke="currentColor"/><path d="M98 121L128 151L189 68" stroke="var(--book-mark)"/>
+                  </svg>
+                </div>
+                <div class="study-pencil"></div>
               </div>
+              <section class="welcome empty-project-state" id="empty-project-state" aria-labelledby="empty-project-heading" hidden>
+                <div class="welcome-intro"><h1 id="empty-project-heading">先选一个工作区</h1>
+                <p>选择一个本机文件夹，作为这个项目的工作区。已有项目可以从「已归档」恢复。</p></div>
+                <button class="button primary empty-project-create" id="create-first-project" type="button">创建项目</button>
+              </section>
+              <section class="welcome" id="welcome" aria-labelledby="welcome-title">
+              <div class="welcome-intro"><h1 id="welcome-title">今天想学会什么？</h1>
+              <p id="welcome-description">说说你的目标。我会拆成几个步骤，陪你动手练习。</p></div>
+              <div class="welcome-chips" id="teach-welcome-chips">
+                <button type="button" data-prompt="我想学会读懂这个项目。请先了解我的基础，再带我从工作区的一份材料开始，理清它与整个项目的关系。"><svg class="ui-icon" aria-hidden="true"><use href="#i-book"/></svg><strong>读懂项目</strong><small>从一份材料开始</small></button>
+                <button type="button" data-prompt="我想学会自己定位错误。请从工作区中的一个具体问题开始，引导我观察、提出假设并验证，不要直接替我修好。"><svg class="ui-icon" aria-hidden="true"><use href="#i-search"/></svg><strong>排查问题</strong><small>从现象追到原因</small></button>
+                <button type="button" data-prompt="我想学一个新技能，请先问我想达到的目标和已有基础，再安排一个能在本机动手的小任务。"><svg class="ui-icon" aria-hidden="true"><use href="#i-sprout"/></svg><strong>练习新技能</strong><small>从一次动手尝试开始</small></button>
+              </div>
+              <div class="welcome-chips" id="do-welcome-chips" hidden>
+                <button type="button" data-prompt="请查看这个工作区，梳理主要文件，并告诉我哪些内容还需要我说明。"><svg class="ui-icon" aria-hidden="true"><use href="#i-folder"/></svg><strong>梳理工作区</strong><small>了解主要文件及其用途</small></button>
+                <button type="button" data-prompt="我想完成一个具体任务。请先根据我的描述明确需要交付什么，再按当前权限处理。"><svg class="ui-icon" aria-hidden="true"><use href="#i-check"/></svg><strong>开始一项任务</strong><small>明确要交付的结果</small></button>
+              </div>
+              </section>
             </div>
-            <button class="history-button" id="load-history" type="button" hidden>加载更早的学习记录</button>
+            <button class="history-button" id="load-history" type="button" hidden>加载更早的对话</button>
             <div class="messages" id="messages" role="log" aria-live="polite"></div>
 
             <div class="approval" id="approval" hidden>
               <div class="approval-head">
-                <span class="approval-kicker">ACTION REQUIRED</span>
                 <strong>需要你的批准</strong>
               </div>
               <div class="approval-tool" id="approval-tool"></div>
@@ -123,8 +147,17 @@
         <div class="composer-wrap">
           <div class="jump-latest-wrap"><button class="jump-latest" id="jump-latest" type="button" hidden>有新内容 · 回到底部 ↓</button></div>
           <form class="composer" id="chat-form">
+            <div class="attachment-anchor">
+              <div class="attachment-picker" id="attachment-picker" role="group" aria-label="工作区文件建议" hidden>
+                <div class="attachment-status" id="attachment-status" role="status"></div>
+                <div class="attachment-results" id="attachment-results"></div>
+              </div>
+            </div>
+            <textarea id="message" rows="2" maxlength="20000" aria-label="学习目标、问题或你的尝试" aria-controls="attachment-picker" placeholder="你想学会什么？输入 @ 可添加工作区文件…"></textarea>
+            <div class="attachment-chips" id="attachment-chips" aria-label="待发送的聊天附件" hidden></div>
+            <input id="attachment-input" type="file" multiple hidden>
             <details class="attempt-evidence" id="attempt-evidence">
-              <summary>作品与观察（提交尝试时附上）</summary>
+              <summary>作品与观察<span class="evidence-summary-note">随学习尝试提交</span></summary>
               <div class="attempt-evidence-fields">
                 <label class="field"><span>作品文件 · 最多 3 个，每行一个工作区内相对路径</span><textarea id="evidence-paths" rows="2" placeholder="例如 src/main.py" spellcheck="false"></textarea></label>
                 <div class="prediction-grid">
@@ -137,31 +170,22 @@
                 <p class="muted-note">提交时保存所选文本文件的快照，导师会结合你的思路审阅。</p>
               </div>
             </details>
-            <div class="attachment-anchor">
-              <div class="attachment-picker" id="attachment-picker" role="group" aria-label="工作区文件建议" hidden>
-                <div class="attachment-status" id="attachment-status" role="status"></div>
-                <div class="attachment-results" id="attachment-results"></div>
-              </div>
-            </div>
-            <textarea id="message" rows="3" maxlength="20000" aria-label="学习目标、问题或你的尝试" aria-controls="attachment-picker" placeholder="你想学会什么？输入 @ 可添加工作区文件…"></textarea>
-            <div class="attachment-chips" id="attachment-chips" aria-label="待发送的提问附件" hidden></div>
-            <input id="attachment-input" type="file" multiple hidden>
             <div class="composer-bottom">
               <div class="composer-hints">
-                <button class="button ghost attachment-button" id="add-attachment" type="button" title="为提问添加 UTF-8 文本附件" disabled>添加文件</button>
+                <button class="attachment-button" id="add-attachment" type="button" title="每条消息最多添加 3 个 UTF-8 文本文件" disabled><span class="attachment-icon" aria-hidden="true"></span>添加文件</button>
                 <div class="permission-control">
                   <button class="permissions-button" id="permissions-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="permission-menu">
-                    <span aria-hidden="true">◈</span><span id="permission-summary">请求批准</span><span aria-hidden="true">⌄</span>
+                    <span class="permission-lock" aria-hidden="true"></span><span id="permission-summary">请求批准</span><span aria-hidden="true">⌄</span>
                   </button>
                   <div class="permission-menu" id="permission-menu" role="menu" aria-label="操作批准方式" hidden>
-                    <div class="permission-menu-heading">应如何批准导师操作？</div>
+                    <div class="permission-menu-heading">如何批准文件和命令操作？</div>
                     <button type="button" role="menuitemradio" aria-checked="false" data-permission-mode="request"><span class="permission-icon" aria-hidden="true">☝</span><span class="permission-copy"><strong>请求批准</strong><span>写文件、执行命令前始终询问</span></span><span class="permission-check" aria-hidden="true">✓</span></button>
                     <button type="button" role="menuitemradio" aria-checked="false" data-permission-mode="auto"><span class="permission-icon" aria-hidden="true">◈</span><span class="permission-copy"><strong>帮我批准</strong><span>自动通过工作区内常规操作，其他操作先问</span></span><span class="permission-check" aria-hidden="true">✓</span></button>
                     <button type="button" role="menuitemradio" aria-checked="false" data-permission-mode="full"><span class="permission-icon" aria-hidden="true">⛨</span><span class="permission-copy"><strong>完全访问权限</strong><span>可访问工作区外文件、执行命令和联网，不逐项询问</span></span><span class="permission-check" aria-hidden="true">✓</span></button>
                     <div class="permission-menu-note" id="permission-menu-note">命令按当前 Windows 用户权限运行。</div>
                   </div>
                 </div>
-                <span>Enter 发送 · Shift+Enter 换行</span>
+                <span class="compose-shortcut"><kbd>Shift+Enter</kbd> 换行</span>
                 <button class="cancel-button" id="cancel" type="button" disabled>停止</button>
               </div>
               <div class="send-actions">
@@ -170,16 +194,21 @@
               </div>
             </div>
           </form>
-          <div class="disclaimer" id="composer-note">按你的节奏学习 · 演示和独立完成分别记录 · 本机文件访问由你授权</div>
+          <div class="disclaimer" id="composer-note" role="status"></div>
         </div>
         </div>
 
-        <aside class="lesson-panel" aria-label="学习导航">
-          <header class="lesson-heading"><span class="eyebrow">YOUR NEXT SMALL STEP</span><h2>学习导航</h2><span class="lesson-mode" id="lesson-mode">按你的节奏</span></header>
-          <div class="lesson-empty" id="lesson-empty"><strong>先定一个小目标</strong><p>导师会把目标变成可尝试的步骤。你可以随时要提示、看一次演示，或自己来。</p><p class="muted-note">独立完成需要你自己的尝试和审阅证据。</p></div>
+        <aside class="lesson-panel" id="progress-sidebar" aria-label="进度导航" tabindex="-1">
+          <section id="teaching-navigation">
+          <header class="lesson-heading"><h2>学习导航</h2><span class="lesson-mode" id="lesson-mode">引导学习</span></header>
+          <div class="lesson-empty" id="lesson-empty">
+            <span class="navigation-compass" aria-hidden="true"><i></i></span>
+            <strong>等待学习目标</strong>
+            <p>发送学习目标后，这里会显示学习步骤和当前练习。</p>
+          </div>
           <div id="lesson-content" hidden>
             <div class="lesson-goal" id="lesson-goal"></div>
-            <div class="lesson-progress"><span id="lesson-progress-text"></span><progress id="lesson-progress" value="0" max="1"></progress></div>
+            <div class="lesson-progress"><span id="lesson-progress-text"></span><progress id="lesson-progress" aria-labelledby="lesson-progress-text" value="0" max="1"></progress></div>
             <ol class="lesson-steps" id="lesson-steps"></ol>
             <section class="current-step" id="current-step">
               <span class="card-kicker" id="step-position">现在只做这一小步</span><h3 id="step-title"></h3>
@@ -198,19 +227,31 @@
             <section class="learning-feedback" id="learning-feedback" hidden></section>
             <section class="lesson-summary" id="lesson-summary"></section>
             <section class="evidence-cards" id="evidence-cards" aria-label="作品与尝试证据" hidden></section>
+            <footer class="lesson-footnote">导师审阅可能有误。系统结合独立练习与迁移检验记录掌握情况。</footer>
           </div>
-          <footer class="lesson-footnote">导师审阅会有误差；不会把听过讲解或看过演示直接记成独立掌握。</footer>
+          </section>
+          <section id="task-navigation" hidden aria-label="任务进度">
+            <header class="lesson-heading"><h2>任务进度</h2><span class="lesson-mode" id="task-status">等待任务</span></header>
+            <div class="task-brief">
+              <span class="task-sheet" aria-hidden="true"></span>
+              <p class="task-goal" id="task-goal">描述你希望完成的事，以及希望得到的结果。</p>
+            </div>
+            <section class="task-section" id="task-acceptance-section" hidden><h3>完成标准</h3><ul id="task-acceptance"></ul></section>
+            <section class="task-section" id="task-steps-section" hidden><h3>执行步骤</h3><ol class="task-steps" id="task-steps"></ol></section>
+            <section class="task-section" id="task-operations-section" hidden><h3>操作记录</h3><ul id="task-operations"></ul></section>
+            <section class="task-section" id="task-report-section" hidden><h3>结果与检查</h3><div id="task-report" class="task-report"></div></section>
+            <details class="retained-learning" id="retained-learning" hidden><summary>学习记录已保留</summary><p id="retained-learning-note"></p><button id="view-retained-learning" type="button" class="button ghost">查看能力证据册</button></details>
+          </section>
         </aside>
         </div>
       </main>
     </div>
 
-    <dialog class="dialog" id="settings-dialog">
+    <dialog class="dialog" id="settings-dialog" aria-labelledby="settings-heading">
       <form method="dialog" class="dialog-card" id="settings-form">
         <div class="dialog-heading">
           <div>
-            <span class="eyebrow">CONFIGURATION</span>
-            <h2>设置与权限</h2>
+            <h2 id="settings-heading">设置与权限</h2>
           </div>
           <button class="dialog-close" value="cancel" type="submit" aria-label="关闭">×</button>
         </div>
@@ -223,6 +264,10 @@
           <label class="field span-2">
             <span>Base URL</span>
             <input id="settings-base-url" type="text" spellcheck="false">
+          </label>
+          <label class="field span-2">
+            <span>上下文预算（估算）</span>
+            <input id="settings-context-window" type="number" min="8192" max="256000" step="1" value="96000">
           </label>
         </div>
 
@@ -246,11 +291,10 @@
       </form>
     </dialog>
 
-    <dialog class="dialog" id="project-dialog">
+    <dialog class="dialog" id="project-dialog" aria-labelledby="project-dialog-title">
       <form method="dialog" class="dialog-card project-dialog-card" id="project-form">
         <div class="dialog-heading">
           <div>
-            <span class="eyebrow">NEW PROJECT</span>
             <h2 id="project-dialog-title">新建项目</h2>
           </div>
           <button class="dialog-close" value="cancel" type="submit" aria-label="关闭">×</button>

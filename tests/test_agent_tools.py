@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import threading
 
 import pytest
 
@@ -103,8 +104,52 @@ def test_write_rejection_does_not_change_file(tmp_path):
     response = result(runtime, "write_file", {"path": "new.txt", "content": "new"})
 
     assert response["ok"] is False
+    assert response["denied"] and not response.get("cancelled")
     assert "拒绝" in response["error"]
     assert target.read_text(encoding="utf-8") == "old"
+
+
+def test_validation_and_read_errors_are_not_permission_decisions(tmp_path):
+    runtime = ToolRuntime(make_config(tmp_path))
+    (tmp_path / "binary.dat").write_bytes(b"\xff\xfe\xff")
+    for name, arguments in (
+        ("read_file", {"path": "missing.txt"}),
+        ("read_file", {"path": "binary.dat"}),
+        ("list_dir", {"path": "binary.dat"}),
+        ("grep", {"pattern": "["}),
+        ("write_file", {"path": "result.txt", "content": 123}),
+    ):
+        response = result(runtime, name, arguments)
+        assert response["ok"] is False and response["error"]
+        assert not response.get("denied") and not response.get("cancelled")
+
+
+def test_stopping_while_waiting_for_approval_is_recorded_as_cancelled(tmp_path):
+    cancelled = threading.Event()
+
+    def stop_while_waiting(tool, arguments):
+        cancelled.set()
+        return False
+
+    runtime = ToolRuntime(make_config(tmp_path, allow_write=True), approval=stop_while_waiting, cancel_event=cancelled)
+    response = result(runtime, "write_file", {"path": "stopped.txt", "content": "new"})
+    assert not response["ok"] and response["cancelled"] and not response.get("denied")
+    assert not (tmp_path / "stopped.txt").exists()
+
+
+def test_file_read_only_records_learning_observations_when_requested(tmp_path):
+    runtime = ToolRuntime(make_config(tmp_path))
+    runtime.notebook.plan({"goal": "概括短文", "steps": [
+        {"title": "概括", "kind": "independent", "task": "概括作者观点", "success_criteria": "给出依据"},
+    ]})
+    submission = runtime.notebook.submit("作者从一处细节推断了结论")
+    (tmp_path / "notes.txt").write_text("文章片段", encoding="utf-8")
+    args = {"path": "notes.txt"}
+    assert json.loads(runtime.execute("read_file", args, record_observation=False))["ok"]
+    assert runtime.notebook.export()["observations"] == []
+    assert result(runtime, "read_file", args)["ok"]
+    observation, = runtime.notebook.export()["observations"]
+    assert observation["type"] == "file_read" and observation["submission_id"] == submission["id"]
 
 
 def test_grep_searches_only_workspace_text(tmp_path):

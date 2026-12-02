@@ -34,6 +34,15 @@ const els = {
   projectName: $("#project-name"),
   projectPath: $("#project-path"),
   conversationTime: $("#conversation-time"),
+  modeTeach: $("#mode-teach"), modeDo: $("#mode-do"),
+  welcomeTitle: $("#welcome-title"), welcomeDescription: $("#welcome-description"),
+  teachWelcomeChips: $("#teach-welcome-chips"), doWelcomeChips: $("#do-welcome-chips"),
+  teachingNavigation: $("#teaching-navigation"), taskNavigation: $("#task-navigation"),
+  taskStatus: $("#task-status"), taskGoal: $("#task-goal"), taskAcceptance: $("#task-acceptance"),
+  taskAcceptanceSection: $("#task-acceptance-section"), taskSteps: $("#task-steps"), taskStepsSection: $("#task-steps-section"),
+  taskOperations: $("#task-operations"), taskOperationsSection: $("#task-operations-section"),
+  taskReport: $("#task-report"), taskReportSection: $("#task-report-section"),
+  retainedLearning: $("#retained-learning"), retainedLearningNote: $("#retained-learning-note"), viewRetainedLearning: $("#view-retained-learning"),
   modelSelect: $("#model-select"),
   reasoningSelect: $("#reasoning-select"),
   permissionsButton: $("#permissions-button"),
@@ -66,12 +75,13 @@ const els = {
   message: $("#message"),
   addAttachment: $("#add-attachment"), attachmentInput: $("#attachment-input"),
   attachmentChips: $("#attachment-chips"), attachmentPicker: $("#attachment-picker"),
-  attachmentResults: $("#attachment-results"), attachmentStatus: $("#attachment-status"),
+  attachmentStatus: $("#attachment-status"), attachmentResults: $("#attachment-results"),
   send: $("#send"),
   cancel: $("#cancel"),
   openSettings: $("#open-settings"),
   settingsDialog: $("#settings-dialog"),
   settingsForm: $("#settings-form"),
+  settingsContextWindow: $("#settings-context-window"),
   settingsApiKey: $("#settings-api-key"),
   settingsBaseUrl: $("#settings-base-url"),
   settingsWorkspace: $("#settings-workspace"),
@@ -150,11 +160,14 @@ const ui = {
   deleting: false,
   editingConversationId: null,
   drafts: new Map(),
-  attachmentDrafts: new Map(), mention: null,
+  attachmentDrafts: new Map(),
+  mention: null,
+  filePickerTarget: null,
   choiceCards: new Map(),
   choiceDrafts: new Map(),
   activeChoiceCard: null,
   pendingSend: false,
+  switchingMode: false,
   composing: false,
   unread: false,
   streamConnected: false,
@@ -289,13 +302,13 @@ function pretty(value) {
   }
 }
 
-function isBusy(status) {
-  return status === "running" || status === "waiting_approval";
+function isBusy(status, compacting = ui.data?.compacting) {
+  return status === "running" || status === "waiting_approval" || status === "compacting" || Boolean(compacting);
 }
 
 function resizeComposer() {
-  els.message.style.height = "auto";
-  const height = Math.min(180, Math.max(70, els.message.scrollHeight));
+  els.message.style.height = "0px";
+  const height = Math.min(180, Math.max(54, els.message.scrollHeight));
   els.message.style.height = `${height}px`;
   els.message.style.overflowY = els.message.scrollHeight > height ? "auto" : "hidden";
 }
@@ -337,19 +350,24 @@ function renderEnvironment(environment = {}) {
 
 /* ---------- state application ---------- */
 
+function composerDraftKey(data = ui.data) {
+  return data?.active_conversation_id ? `${data.active_conversation_id}|${data.agent_mode || "teach"}` : null;
+}
+
 function applyState(data) {
   if (ui.retiredEpochs.has(data.state_epoch)) return;
   if (ui.data?.state_epoch === data.state_epoch && (data.version ?? 0) < (ui.data?.version ?? 0)) return;
   if (data.csrf_token) csrfToken = data.csrf_token;
   if (ui.data?.state_epoch && ui.data.state_epoch !== data.state_epoch) ui.retiredEpochs.add(ui.data.state_epoch);
-  const previousId = ui.data?.active_conversation_id;
-  if (previousId !== data.active_conversation_id) {
-    if (previousId) ui.drafts.set(previousId, els.message.value);
-    els.message.value = ui.drafts.get(data.active_conversation_id) || "";
+  const previousDraft = composerDraftKey();
+  const nextDraft = composerDraftKey(data);
+  if (previousDraft !== nextDraft) {
+    if (previousDraft) ui.drafts.set(previousDraft, els.message.value);
+    els.message.value = ui.drafts.get(nextDraft) || "";
     resizeComposer();
   }
   ui.data = data;
-  if (previousId !== data.active_conversation_id) {
+  if (previousDraft !== nextDraft) {
     closeAttachmentPicker();
     renderAttachments();
   }
@@ -378,6 +396,7 @@ function applyState(data) {
   renderStatus(data, busy);
   renderConfigState(config);
   renderLesson(data.lesson, busy);
+  renderMode(data, busy);
   renderArchived(data, busy);
   renderEnvironment(data.environment);
   if (!els.settingsDialog.open) {
@@ -414,6 +433,7 @@ function renderSidebar(data, busy) {
     button.setAttribute("aria-expanded", String(expanded));
     const icon = document.createElement("span");
     icon.className = "folder-icon";
+    icon.setAttribute("aria-hidden", "true");
     icon.textContent = expanded ? "▾" : "▸";
     const copy = document.createElement("span");
     copy.className = "project-item-copy";
@@ -530,15 +550,15 @@ function renderTopbar(data, config, busy) {
 
   els.modelSelect.disabled = busy;
   els.reasoningSelect.disabled = busy;
-  els.send.disabled = busy || ui.pendingSend || !hasProject;
-  els.addAttachment.disabled = !hasProject || busy || ui.pendingSend;
+  els.send.disabled = busy || ui.pendingSend || ui.switchingMode || !hasProject;
+  els.addAttachment.disabled = els.send.disabled || !data.active_conversation_id;
   if (els.addAttachment.disabled && ui.mention) closeAttachmentPicker();
   els.message.disabled = !hasProject;
   els.cancel.disabled = !busy;
   els.saveSettings.disabled = busy;
   els.createProject.disabled = busy;
-  els.submitAttempt.disabled = busy || ui.pendingSend || !hasProject || Boolean(data.lesson?.pending_review);
-  els.submitAttempt.hidden = !data.lesson?.current_step;
+  els.submitAttempt.disabled = busy || ui.pendingSend || ui.switchingMode || !hasProject || Boolean(data.lesson?.pending_review);
+  els.submitAttempt.hidden = data.agent_mode === "do" || !data.lesson?.current_step;
 
   const label = permissionLabel(config);
   els.permissionSummary.textContent = config.permission_mode === "full" ? "完全访问" : label;
@@ -574,19 +594,87 @@ function renderConfigState(config) {
 
 function renderStatus(data, busy) {
   const status = data.status || "idle";
-  els.runStatus.textContent = !data.active_project ? "等待创建项目" : STATUS_LABELS[status] || status;
+  const doing = data.agent_mode === "do";
+  els.runStatus.textContent = !data.active_project ? "等待创建项目" : data.compacting ? "正在整理上下文" : doing && status === "running" ? "正在处理任务" : STATUS_LABELS[status] || status;
   els.runStatus.className = `run-status ${status}`;
+  els.runStatus.hidden = !data.active_project || (status === "idle" && !data.compacting);
   els.message.placeholder = !data.active_project ? "请先创建或恢复项目，再开始对话。" : data.status === "waiting_approval"
     ? "请先处理上方的批准请求。"
-    : "写下你的思路、操作结果或卡住的地方；作答时点击‘提交我的尝试’…";
-  els.composerNote.textContent = !data.active_project ? "创建项目时由你选择工作区文件夹。" : busy
-    ? "导师回应中，你可以先写下一条消息。停止不会清空学习记录。"
-    : data.lesson?.pending_review ? "你的尝试正在等待证据审阅；可提问或请导师继续检查。" : "按你的节奏学习 · 演示和独立完成分别记录 · 本机文件访问由你授权";
+    : doing ? "描述你希望完成的事。输入 @ 添加工作区文件…" : "写下你的思路或问题。输入 @ 添加工作区文件…";
+  els.composerNote.textContent = !data.active_project ? "" : busy
+    ? data.compacting ? "正在整理上下文，你可以停止本轮处理。" : "回应期间可以先写下一条消息。"
+    : !doing && data.lesson?.pending_review ? "你的尝试等待审阅。你可以提问或请导师继续检查。" : "";
+}
+
+function renderMode(data, busy) {
+  const doing = data.agent_mode === "do";
+  document.body.classList.toggle("doing-mode", doing);
+  for (const [button, selected] of [[els.modeTeach, !doing], [els.modeDo, doing]]) {
+    button.setAttribute("aria-pressed", String(selected));
+    button.disabled = busy || ui.pendingSend || ui.switchingMode || !data.active_conversation_id;
+    button.title = busy ? "先停止本轮处理或等待完成，再切换模式" : "模式只影响当前对话，操作权限保持不变";
+  }
+  els.teachingNavigation.hidden = doing;
+  els.taskNavigation.hidden = !doing;
+  els.toggleLesson.textContent = doing ? "任务进度" : "学习导航";
+  els.welcomeTitle.textContent = doing ? "这次要完成什么？" : "今天想学会什么？";
+  els.welcomeDescription.textContent = doing ? "告诉我需要交付什么。我会按当前权限处理并检查结果。" : "说说你的目标。我会拆成几个步骤，陪你动手练习。";
+  els.teachWelcomeChips.hidden = doing;
+  els.doWelcomeChips.hidden = !doing;
+  els.send.firstChild.textContent = doing ? "发送 " : "提问 ";
+  els.message.setAttribute("aria-label", doing ? "任务目标、要求或补充说明" : "学习目标、问题或你的尝试");
+  els.retainedLearning.hidden = !(data.lesson?.steps?.length || data.lesson?.attempts?.length);
+  els.retainedLearningNote.textContent = `已保留 ${data.lesson?.attempts?.length || 0} 次学习尝试。切回“带我学会”可继续；任务产物不会自动记为独立掌握。`;
+  renderTask(data.task || {});
+}
+
+function renderTask(task) {
+  const labels = {pending: "待开始", in_progress: "进行中", completed: "已完成", success: "成功", failed: "失败", error: "出错", denied: "受阻", cancelled: "已停止", blocked: "待处理", skipped: "已跳过", unknown: "待核实", not_started: "未启动"};
+  const steps = Array.isArray(task.steps) ? task.steps : [];
+  const acceptance = Array.isArray(task.acceptance) ? task.acceptance : [];
+  const operations = Array.isArray(task.operations) ? task.operations : [];
+  els.taskGoal.textContent = task.goal || "描述你希望完成的事，以及希望得到的结果。";
+  const done = steps.filter(item => item.status === "completed").length;
+  els.taskStatus.textContent = steps.length ? `计划进度 ${done} / ${steps.length}` : task.historical_plan ? "工作区已变更" : task.goal ? "目标已记录" : "等待任务";
+  for (const [container, section, items, renderItem] of [
+    [els.taskAcceptance, els.taskAcceptanceSection, acceptance, item => studyText("li", String(item))],
+    [els.taskSteps, els.taskStepsSection, steps, item => {
+      const row = studyText("li");
+      const status = studyText("span", labels[item.status] || "待开始", "task-step-status");
+      status.dataset.status = item.status;
+      row.append(studyText("span", item.title || "步骤"), status);
+      return row;
+    }],
+    [els.taskOperations, els.taskOperationsSection, operations.slice(-8), item => studyText("li",
+      `${labels[item.status] || "待核实"} · ${item.name}${item.path ? ` · ${item.path}` : ""}${Number.isInteger(item.exit_code) ? ` · 退出码 ${item.exit_code}` : ""}${item.historical ? " · 原工作区" : ""}`)],
+  ]) {
+    container.replaceChildren(...items.map(renderItem));
+    section.hidden = !items.length;
+  }
+  els.taskReportSection.hidden = !task.report;
+  els.taskReport.textContent = task.report || "";
+}
+
+async function selectAgentMode(mode) {
+  if (ui.switchingMode || ui.pendingSend || isBusy(ui.data?.status) || !ui.data?.active_conversation_id || mode === (ui.data.agent_mode || "teach")) return;
+  const target = {mode, conversation_id: ui.data.active_conversation_id, mode_revision: ui.data.mode_revision ?? 0};
+  ui.switchingMode = true;
+  applyState(ui.data);
+  try {
+    const data = await api("/api/workspace/mode", {method: "POST", body: JSON.stringify(target)});
+    applyState(data);
+  } catch (error) { toast(error.message, true); }
+  finally {
+    ui.switchingMode = false;
+    if (ui.data) applyState(ui.data);
+  }
 }
 
 function renderLesson(lesson = {}, busy) {
   syncEvidenceDraft();
-  els.attemptEvidence.hidden = !ui.data?.active_project;
+  const doing = ui.data?.agent_mode === "do";
+  busy = busy || doing || ui.switchingMode;
+  els.attemptEvidence.hidden = !ui.data?.active_project || doing;
   for (const element of [els.evidencePaths, els.attemptPrediction, els.attemptConfidence, els.attemptObservedResult, els.createPracticeCopy]) element.disabled = busy;
   els.viewPracticeDiff.disabled = !ui.data?.active_project;
   const recordedPrediction = lesson.pending_prediction?.step_id === lesson.current_step?.id ? lesson.pending_prediction : null;
@@ -609,12 +697,12 @@ function renderLesson(lesson = {}, busy) {
   if (ui.lessonStepKey !== stepKey) { const panel = document.querySelector(".lesson-panel"); if (panel) panel.scrollTop = 0; ui.lessonStepKey = stepKey; }
   els.lessonEmpty.hidden = steps.length > 0;
   els.lessonEmpty.querySelector("strong").textContent = ui.data?.active_project ? "先定一个小目标" : "先创建一个项目";
-  els.lessonEmpty.querySelector("p").textContent = ui.data?.active_project ? "导师会把目标变成可尝试的步骤。你可以随时要提示、看一次演示，或自己来。" : "选择工作区后，导师会在这里安排你的学习步骤。";
+  els.lessonEmpty.querySelector("p").textContent = ui.data?.active_project ? "发送学习目标后，这里会显示学习步骤和当前练习。" : "创建项目后，可以开始安排学习步骤。";
 
   els.lessonContent.hidden = !steps.length;
   els.lessonMode.textContent = lesson.mode === "independent" ? "独立尝试" : "引导学习";
   els.lessonGoal.textContent = lesson.goal || "";
-  els.lessonProgressText.textContent = lesson.completed ? "本轮计划已完成" : `当前第 ${(lesson.current || 0) + 1} / ${steps.length} 步 · ${lesson.current || 0} 步已走过`;
+  els.lessonProgressText.textContent = lesson.completed ? "本轮计划已完成" : `已走过 ${lesson.current || 0} / ${steps.length} 步`;
   els.lessonProgress.max = steps.length || 1;
   els.lessonProgress.value = lesson.current || 0;
   els.lessonSteps.replaceChildren();
@@ -624,7 +712,7 @@ function renderLesson(lesson = {}, busy) {
     if (index === lesson.current) li.setAttribute("aria-current", "step");
     const number = document.createElement("span");
     number.className = "step-number";
-    number.textContent = item.status === "skipped" ? "↷" : ["completed", "discussed"].includes(item.status) ? "✓" : String(index + 1).padStart(2, "0");
+    number.textContent = item.status === "skipped" ? "↷" : ["completed", "discussed"].includes(item.status) ? "✓" : String(index + 1);
     const copy = document.createElement("div");
     const title = document.createElement("strong");
     title.textContent = item.title;
@@ -704,7 +792,10 @@ function renderChat(data) {
   updateHistoryButton(data);
   const pendingId = data.pending?.id || "";
   const key = JSON.stringify([data.state_epoch, data.active_conversation_id, events, data.status, pendingId, data.active_question_id]);
-  if (key === ui.lastChatKey) return;
+  if (key === ui.lastChatKey) {
+    updateChoiceControls(data);
+    return;
+  }
   ui.lastChatKey = key;
   const conversationKey = `${data.state_epoch}|${data.active_conversation_id}|`;
   const changedConversation = !ui.chatStructure.startsWith(conversationKey);
@@ -740,15 +831,15 @@ function renderChat(data) {
 
   for (const event of events) {
     if (!event || !event.kind) continue;
-    if (event.kind === "user") appendMessage("user", event.text, "YOU");
+    if (event.kind === "user") appendMessage("user", event.text, "你");
     else if (event.kind === "assistant") {
-      const node = appendMessage("assistant", event.text, event.streaming ? "导师 · 正在输出" : event.interrupted ? "导师 · 回复已中断" : "导师");
+      const node = appendMessage("assistant", event.text, event.streaming ? "MTD 正在回复" : event.interrupted ? "MTD 回复已中断" : "MTD");
       node.dataset.eventId = event.id;
       node.classList.toggle("streaming", Boolean(event.streaming));
     }
     else if (event.kind === "choice_question") appendChoiceQuestion(event, data);
     else if (event.kind === "system") appendMessage("system", event.text);
-    else if (event.kind === "error") appendMessage("error", event.text, "ERROR");
+    else if (event.kind === "error") appendMessage("error", event.text, "错误");
     else if (event.kind === "tool_start") appendToolStart(event);
     else if (event.kind === "tool_result") appendToolResult(event);
   }
@@ -759,9 +850,10 @@ function renderChat(data) {
 
 function appendChoiceQuestion(event, data) {
   const { active_conversation_id: conversationId, state_epoch: epoch } = data;
-  const matchesDraft = draft => draft?.questionId === event.id && draft.epoch === epoch;
+  const modeRevision = data.mode_revision ?? 0;
+  const matchesDraft = draft => draft?.questionId === event.id && draft.epoch === epoch && draft.modeRevision === modeRevision;
   const saved = ui.choiceDrafts.get(conversationId);
-  const draft = matchesDraft(saved) ? saved : {epoch, questionId: event.id, selected: null, text: ""};
+  const draft = matchesDraft(saved) ? saved : {epoch, modeRevision, questionId: event.id, selected: null, text: ""};
 
   const form = document.createElement("form");
   form.className = "message choice-question";
@@ -825,10 +917,10 @@ function appendChoiceQuestion(event, data) {
   });
   form.addEventListener("submit", async submission => {
     submission.preventDefault();
-    const sameConversation = () => ui.data?.active_conversation_id === conversationId && ui.data.state_epoch === epoch;
+    const sameConversation = () => ui.data?.active_conversation_id === conversationId && ui.data.state_epoch === epoch && (ui.data.mode_revision ?? 0) === modeRevision;
     if (submit.disabled || !sameConversation() || ui.data.active_question_id !== event.id) return;
     const answer = draft.selected === "other" ? {other: draft.text.trim()} : {option_index: draft.selected};
-    const sent = await submitComposer("/api/workspace/chat/choice", {question_id: event.id, ...answer}, {preserveDraft: true});
+    const sent = await submitComposer("/api/workspace/chat/choice", {question_id: event.id, mode_revision: modeRevision, ...answer}, {preserveDraft: true});
     if (sent && matchesDraft(ui.choiceDrafts.get(conversationId))) ui.choiceDrafts.delete(conversationId);
     if (!sameConversation() || document.activeElement !== document.body) return;
     if (sent) els.message.focus({preventScroll: true});
@@ -845,7 +937,7 @@ function updateChoiceControls(data) {
   const choice = ui.choiceCards.get(data.active_question_id);
   if (choice !== ui.activeChoiceCard) ui.activeChoiceCard?.update(false, true);
   ui.activeChoiceCard = choice;
-  choice?.update(true, ui.pendingSend || isBusy(data.status));
+  choice?.update(true, ui.pendingSend || ui.switchingMode || isBusy(data.status));
 }
 
 function appendMessage(kind, text, label) {
@@ -920,9 +1012,9 @@ function appendToolStart(event) {
 
 function toolOutcome(parsed) {
   const error = String(parsed.error || "");
-  if (parsed.cancelled || /取消/.test(error)) return {kind: "cancelled", label: "已停止", summary: "这次操作已停止，已保留收到的输出。"};
+  if (parsed.cancelled || /^(?:操作|执行|本次执行)已取消/.test(error)) return {kind: "cancelled", label: "已停止", summary: "这次操作已停止，已保留收到的输出。"};
   if (parsed.timed_out) return {kind: "timeout", label: "执行超时", summary: "命令在限定时间内没有结束。下方保留了已收到的输出。"};
-  if (parsed.ok === false && /拒绝|没有授予|批准通道|未授权/.test(error)) return {kind: "denied", label: "未获批准", summary: error};
+  if (parsed.ok === false && (parsed.denied || /^(?:用户(?:拒绝|没有授予)|当前没有可用的批准通道)/.test(error))) return {kind: "denied", label: "未获批准", summary: error};
   if (parsed.ok === false || (typeof parsed.returncode === "number" && parsed.returncode !== 0)) {
     const detail = error || String(parsed.stderr || "").trim().split(/\r?\n/)[0];
     return {kind: "failed", label: typeof parsed.returncode === "number" ? `退出码 ${parsed.returncode}` : "操作失败", summary: detail || "命令未成功结束，也没有返回错误文本。请检查命令与运行环境。"};
@@ -1269,7 +1361,7 @@ async function recordPrediction() {
     els.recordPrediction.disabled = true;
     const data = await api("/api/workspace/learning/prediction", {method: "POST", body: JSON.stringify({
       prediction: payload.prediction, confidence: payload.confidence,
-      conversation_id: ui.data.active_conversation_id,
+      conversation_id: ui.data.active_conversation_id, mode_revision: ui.data.mode_revision,
     })});
     applyState(data);
   } catch (error) { toast(error.message, true); }
@@ -1436,7 +1528,7 @@ async function createPracticeCopy() {
     if (!paths.length) throw new Error("先在作品文件中填写要练习的文本文件路径。");
     ui.practiceLoading = true;
     els.createPracticeCopy.disabled = true;
-    const data = await api("/api/workspace/practice-copy", {method: "POST", body: JSON.stringify({paths, conversation_id: ui.data.active_conversation_id})});
+    const data = await api("/api/workspace/practice-copy", {method: "POST", body: JSON.stringify({paths, conversation_id: ui.data.active_conversation_id, mode_revision: ui.data.mode_revision})});
     applyState(data);
     toast("练习副本已创建，可以在新项目中尝试和对照修改。");
   } catch (error) { toast(error.message, true); }
@@ -1445,7 +1537,7 @@ async function createPracticeCopy() {
 
 async function openPracticeDiff() {
   if (!ui.data?.active_project) return;
-  const context = {conversationId: ui.data.active_conversation_id, epoch: ui.data.state_epoch};
+  const context = {conversationId: ui.data.active_conversation_id, epoch: ui.data.state_epoch, modeRevision: ui.data.mode_revision};
   ui.practiceContext = context;
   els.practiceSummary.textContent = "正在读取副本差异…";
   els.practiceDiffs.replaceChildren();
@@ -1468,12 +1560,12 @@ async function openPracticeDiff() {
 
 async function resetPracticeCopy() {
   const context = ui.practiceContext;
-  if (!context || ui.practiceLoading || isBusy(ui.data?.status) || ui.data?.active_conversation_id !== context.conversationId || ui.data.state_epoch !== context.epoch) return;
+  if (!context || ui.practiceLoading || isBusy(ui.data?.status) || ui.data?.active_conversation_id !== context.conversationId || ui.data.state_epoch !== context.epoch || ui.data.mode_revision !== context.modeRevision) return;
   if (!window.confirm("将还原练习副本中的这些文件，副本内的修改会被覆盖。确认还原？")) return;
   ui.practiceLoading = true;
   els.resetPractice.disabled = true;
   try {
-    const data = await api("/api/workspace/practice-reset", {method: "POST", body: JSON.stringify({conversation_id: context.conversationId})});
+    const data = await api("/api/workspace/practice-reset", {method: "POST", body: JSON.stringify({conversation_id: context.conversationId, mode_revision: context.modeRevision})});
     applyState(data);
     els.practiceDialog.close();
     toast("练习副本已还原，可以重新亲手尝试。");
@@ -1498,7 +1590,7 @@ async function refresh() {
 
 async function learningAction(action) {
   try {
-    const data = await api("/api/workspace/learning/action", { method: "POST", body: JSON.stringify({ action, conversation_id: ui.data?.active_conversation_id }) });
+    const data = await api("/api/workspace/learning/action", { method: "POST", body: JSON.stringify({ action, conversation_id: ui.data?.active_conversation_id, mode_revision: ui.data?.mode_revision }) });
     applyState(data);
   } catch (error) { toast(error.message, true); }
 }
@@ -1538,8 +1630,10 @@ async function selectConversation(conversationId) {
       body: JSON.stringify({ id: conversationId }),
     });
     applyState(data);
-    document.body.classList.remove("sidebar-open");
-    els.toggleSidebar.setAttribute("aria-expanded", "false");
+    if (document.body.classList.contains("sidebar-open")) {
+      setCompactPanel(els.toggleSidebar, false);
+      els.toggleSidebar.focus();
+    }
   } catch (error) {
     toast(error.message, true);
   }
@@ -1554,6 +1648,7 @@ async function newConversation(projectId = null) {
     });
     ui.expanded.set(data.active_project_id, true);
     applyState(data);
+    setCompactPanel(els.toggleSidebar, false);
     els.message.focus();
   } catch (error) {
     toast(error.message, true);
@@ -1561,19 +1656,19 @@ async function newConversation(projectId = null) {
 }
 
 function renderAttachments() {
-  const conversationId = ui.data?.active_conversation_id;
-  const files = ui.attachmentDrafts.get(conversationId) || [];
+  const draftKey = composerDraftKey();
+  const files = ui.attachmentDrafts.get(draftKey) || [];
   els.attachmentChips.hidden = !files.length;
   els.attachmentChips.replaceChildren(...files.map((file, index) => {
     const name = file.path || file.name;
-    const chip = studyText("div", "", "attachment-chip");
+    const chip = studyText("span", "", "attachment-chip");
     const label = studyText("span", name);
     label.title = name;
     const remove = studyText("button", "×");
     remove.type = "button";
     remove.setAttribute("aria-label", `移除附件 ${name}`);
     remove.addEventListener("click", () => {
-      ui.attachmentDrafts.set(conversationId, files.filter((_, i) => i !== index));
+      ui.attachmentDrafts.set(draftKey, files.filter((_, i) => i !== index));
       renderAttachments();
       els.message.focus();
     });
@@ -1583,15 +1678,18 @@ function renderAttachments() {
 }
 
 function addAttachments(files) {
-  const conversationId = ui.data?.active_conversation_id;
-  if (!conversationId) return false;
-  const draft = [...(ui.attachmentDrafts.get(conversationId) || [])];
+  const draftKey = composerDraftKey();
+  if (!draftKey) return false;
+  const draft = [...(ui.attachmentDrafts.get(draftKey) || [])];
   for (const file of files) {
     if (file.path && draft.some(item => item.path === file.path)) continue;
     draft.push(file);
   }
-  if (draft.length > 3) { toast("每条提问最多添加 3 个文本文件。", true); return false; }
-  ui.attachmentDrafts.set(conversationId, draft);
+  if (draft.length > 3) {
+    toast("每条消息最多添加 3 个文本文件。", true);
+    return false;
+  }
+  ui.attachmentDrafts.set(draftKey, draft);
   renderAttachments();
   return true;
 }
@@ -1599,10 +1697,13 @@ function addAttachments(files) {
 async function readLocalAttachments() {
   const files = [...els.attachmentInput.files];
   els.attachmentInput.value = "";
-  const conversationId = ui.filePickerConversation;
-  if (!files.length || conversationId !== ui.data?.active_conversation_id) return;
-  if (files.length + (ui.attachmentDrafts.get(conversationId)?.length || 0) > 3) {
-    toast("每条提问最多添加 3 个文本文件。", true);
+  const target = ui.filePickerTarget;
+  ui.filePickerTarget = null;
+  const current = () => target && !ui.switchingMode && target.draftKey === composerDraftKey()
+    && target.modeRevision === (ui.data?.mode_revision ?? 0);
+  if (!files.length || !current()) return;
+  if (files.length + (ui.attachmentDrafts.get(target.draftKey)?.length || 0) > 3) {
+    toast("每条消息最多添加 3 个文本文件。", true);
     return;
   }
   try {
@@ -1615,8 +1716,10 @@ async function readLocalAttachments() {
       if ([...content].length > 20000) throw new Error(`${file.name} 超过 20,000 个字符。`);
       return {name: file.name, content};
     }));
-    if (conversationId === ui.data?.active_conversation_id) addAttachments(attachments);
-  } catch (error) { toast(error.message, true); }
+    if (current()) addAttachments(attachments);
+  } catch (error) {
+    if (current()) toast(error.message, true);
+  }
 }
 
 function closeAttachmentPicker() {
@@ -1629,7 +1732,7 @@ function updateAttachmentPicker() {
   closeAttachmentPicker();
   const {value, selectionStart, selectionEnd} = els.message;
   if (ui.composing || els.addAttachment.disabled || selectionStart !== selectionEnd) return;
-  // Do not trigger in an email address; both @ and the Chinese full-width ＠ work.
+  // Avoid triggering inside email addresses, and allow the full-width ＠.
   const match = value.slice(0, selectionStart).match(/(?:^|[^A-Za-z0-9_.%+-])([@＠]([^\s@＠]*))$/u);
   const conversationId = ui.data?.active_conversation_id;
   if (!match || !conversationId) return;
@@ -1647,8 +1750,14 @@ function updateAttachmentPicker() {
       if (ui.mention !== mention) return;
       els.attachmentStatus.textContent = paths.length ? "工作区文件 · ↑↓ 选择，Enter 添加" : "没有找到匹配的工作区文件。";
       for (const path of paths) {
-        const option = studyText("button", path, "attachment-option");
+        const option = studyText("button", "", "attachment-option");
         option.type = "button";
+        option.title = path;
+        option.setAttribute("aria-label", path);
+        const split = path.lastIndexOf("/");
+        const name = studyText("span", path.slice(split + 1), "attachment-file-name");
+        option.append(name);
+        if (split >= 0) option.append(studyText("small", path.slice(0, split), "attachment-file-path"));
         option.addEventListener("click", () => {
           if (ui.mention !== mention || els.message.value !== value || !addAttachments([{path}])) return;
           els.message.setRangeText("", start, end, "end");
@@ -1687,39 +1796,42 @@ function attachmentPickerKey(event) {
 async function sendMessage(event) {
   event.preventDefault();
   const text = els.message.value.trim();
-  const conversationId = ui.data?.active_conversation_id;
-  const attachments = ui.attachmentDrafts.get(conversationId);
+  const draftKey = composerDraftKey();
+  const attachments = ui.attachmentDrafts.get(draftKey);
   if (!attachments?.length) {
     if (text) await submitComposer("/api/workspace/chat", {message: text});
     return;
   }
   const sent = await submitComposer("/api/workspace/chat", {message: text || "请概述这些附件的内容。", attachments});
   if (sent) {
-    const remaining = (ui.attachmentDrafts.get(conversationId) || []).filter(file => !attachments.includes(file));
-    if (remaining.length) ui.attachmentDrafts.set(conversationId, remaining);
-    else ui.attachmentDrafts.delete(conversationId);
-    if (conversationId === ui.data?.active_conversation_id) renderAttachments();
+    const remaining = (ui.attachmentDrafts.get(draftKey) || []).filter(file => !attachments.includes(file));
+    if (remaining.length) ui.attachmentDrafts.set(draftKey, remaining);
+    else ui.attachmentDrafts.delete(draftKey);
+    if (draftKey === composerDraftKey()) renderAttachments();
   }
 }
 
 async function submitComposer(path, payload, {preserveDraft = false} = {}) {
-  if (ui.pendingSend || isBusy(ui.data?.status) || ui.composing || !ui.data?.active_project) return;
+  if (ui.pendingSend || ui.switchingMode || isBusy(ui.data?.status) || ui.composing || !ui.data?.active_project) return;
   const sentDraft = els.message.value;
   const conversationId = ui.data?.active_conversation_id;
+  const modeRevision = ui.data?.mode_revision ?? 0;
+  const draftKey = composerDraftKey();
   ui.pendingSend = true;
   els.send.disabled = true;
   els.addAttachment.disabled = true;
+  if (ui.mention) closeAttachmentPicker();
   els.submitAttempt.disabled = true;
   if (ui.data?.active_question_id != null) updateChoiceControls(ui.data);
   try {
     const data = await api(path, {
       method: "POST",
-      body: JSON.stringify({...payload, conversation_id: conversationId}),
+      body: JSON.stringify({mode_revision: modeRevision, ...payload, conversation_id: conversationId}),
     });
     if (!preserveDraft) {
       // A new draft may have been typed while the request was in flight.
-      if (ui.data?.active_conversation_id === conversationId && els.message.value === sentDraft) els.message.value = "";
-      else if (ui.drafts.get(conversationId) === sentDraft) ui.drafts.delete(conversationId);
+      if (ui.data?.active_conversation_id === conversationId && (ui.data.mode_revision ?? 0) === modeRevision && els.message.value === sentDraft) els.message.value = "";
+      else if (ui.drafts.get(draftKey) === sentDraft) ui.drafts.delete(draftKey);
       resizeComposer();
     }
     applyState(data);
@@ -1730,10 +1842,7 @@ async function submitComposer(path, payload, {preserveDraft = false} = {}) {
     return false;
   } finally {
     ui.pendingSend = false;
-    els.send.disabled = isBusy(ui.data?.status) || !ui.data?.active_project;
-    els.addAttachment.disabled = els.send.disabled;
-    els.submitAttempt.disabled = isBusy(ui.data?.status) || !ui.data?.active_project || Boolean(ui.data?.lesson?.pending_review);
-    if (ui.data?.active_question_id != null) updateChoiceControls(ui.data);
+    if (ui.data) applyState(ui.data);
   }
 }
 
@@ -1752,8 +1861,13 @@ async function approve(allow) {
 }
 
 async function cancelRun() {
+  const conversationId = ui.data?.active_conversation_id;
+  const runId = ui.data?.run_id;
+  if (!conversationId || !runId) return;
   try {
-    const data = await api("/api/workspace/cancel", { method: "POST", body: "{}" });
+    const data = await api("/api/workspace/cancel", {
+      method: "POST", body: JSON.stringify({conversation_id: conversationId, run_id: runId}),
+    });
     applyState(data);
   } catch (error) {
     toast(error.message, true);
@@ -1805,6 +1919,7 @@ function openSettings() {
     ? "已配置，留空保持不变"
     : "输入 DeepSeek API Key";
   els.settingsBaseUrl.value = config.base_url || "";
+  els.settingsContextWindow.value = config.context_window ?? 96000;
   els.settingsWorkspace.textContent = data.active_project?.workspace || "未选择";
   els.settingClearKey.checked = false;
   els.settingsPermissionSummary.textContent = `操作权限：${permissionLabel(config)}。在输入框下方的权限菜单中切换。`;
@@ -1823,6 +1938,7 @@ async function saveSettings() {
         api_key: els.settingsApiKey.value,
         clear_api_key: els.settingClearKey.checked,
         base_url: els.settingsBaseUrl.value,
+        context_window: Number(els.settingsContextWindow.value),
       }),
     });
     els.settingsDialog.close();
@@ -1987,7 +2103,7 @@ els.message.addEventListener("keyup", event => {
 });
 els.attachmentResults.addEventListener("keydown", attachmentPickerKey);
 els.addAttachment.addEventListener("click", () => {
-  ui.filePickerConversation = ui.data?.active_conversation_id;
+  ui.filePickerTarget = {draftKey: composerDraftKey(), modeRevision: ui.data?.mode_revision ?? 0};
   els.attachmentInput.click();
 });
 els.attachmentInput.addEventListener("change", readLocalAttachments);
@@ -2000,14 +2116,36 @@ els.chatViewport.addEventListener("scroll", () => updateScrollPosition(), {passi
 els.jumpLatest.addEventListener("click", () => { updateScrollPosition(true); els.message.focus(); });
 els.newChat.addEventListener("click", () => newConversation());
 els.chooseWorkspace.addEventListener("click", chooseWorkspace);
-els.toggleSidebar.addEventListener("click", () => {
-  const open = document.body.classList.toggle("sidebar-open");
-  els.toggleSidebar.setAttribute("aria-expanded", String(open));
-});
-els.toggleLesson.addEventListener("click", () => {
-  const open = document.body.classList.toggle("lesson-open");
-  els.toggleLesson.setAttribute("aria-expanded", String(open));
-});
+function setCompactPanel(toggle, open) {
+  const className = toggle === els.toggleSidebar ? "sidebar-open" : "lesson-open";
+  document.body.classList.toggle(className, open);
+  toggle.setAttribute("aria-expanded", String(open));
+}
+
+const compactPanels = [
+  [els.toggleSidebar, "(max-width: 760px)"],
+  [els.toggleLesson, "(max-width: 1120px)"],
+];
+for (const [toggle, breakpoint] of compactPanels) {
+  const panel = document.getElementById(toggle.getAttribute("aria-controls"));
+  const isOpen = () => toggle.getAttribute("aria-expanded") === "true";
+  toggle.addEventListener("click", () => {
+    const open = !isOpen();
+    for (const [other] of compactPanels) setCompactPanel(other, other === toggle && open);
+    if (open) panel.focus({preventScroll: true});
+  });
+  window.matchMedia(breakpoint).addEventListener("change", () => setCompactPanel(toggle, false));
+  document.addEventListener("pointerdown", event => {
+    if (isOpen() && !panel.contains(event.target) && !toggle.contains(event.target)
+        && !event.target.closest("dialog, [role=menu]")) setCompactPanel(toggle, false);
+  });
+  window.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !isOpen() || event.defaultPrevented || document.querySelector("dialog[open]")) return;
+    setCompactPanel(toggle, false);
+    toggle.focus();
+    event.preventDefault();
+  });
+}
 els.addProject.addEventListener("click", openProjectDialog);
 els.createFirstProject.addEventListener("click", openProjectDialog);
 els.openSettings.addEventListener("click", openSettings);
@@ -2049,7 +2187,7 @@ els.reviewPendingAttempt.addEventListener("click", async () => {
   ui.reviewingAttempt = true;
   renderLesson(ui.data.lesson, false);
   try {
-    const data = await api("/api/workspace/chat", {method: "POST", body: JSON.stringify({conversation_id: ui.data?.active_conversation_id, message: "请先审阅我已经提交的这次尝试，并记录审阅结果。请保留我的原始作答，审阅通过后再决定是否进入下一步。"})});
+    const data = await api("/api/workspace/chat", {method: "POST", body: JSON.stringify({conversation_id: ui.data?.active_conversation_id, mode_revision: ui.data?.mode_revision, message: "请先审阅我已经提交的这次尝试，并记录审阅结果。请保留我的原始作答，审阅通过后再决定是否进入下一步。"})});
     applyState(data);
   } catch (error) { toast(error.message, true); }
   finally { ui.reviewingAttempt = false; renderLesson(ui.data?.lesson || {}, isBusy(ui.data?.status)); }
@@ -2059,6 +2197,9 @@ for (const button of document.querySelectorAll("[data-learning-action]")) {
 }
 els.modelSelect.addEventListener("change", saveTopbarConfig);
 els.reasoningSelect.addEventListener("change", saveTopbarConfig);
+els.modeTeach.addEventListener("click", () => selectAgentMode("teach"));
+els.modeDo.addEventListener("click", () => selectAgentMode("do"));
+els.viewRetainedLearning.addEventListener("click", () => { els.portfolioDialog.showModal(); refreshPortfolio(); });
 
 for (const chip of document.querySelectorAll(".welcome-chips button")) {
   chip.addEventListener("click", () => {

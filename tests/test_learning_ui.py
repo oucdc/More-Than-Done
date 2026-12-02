@@ -40,7 +40,8 @@ const applyState = value => { ui.data = value; };
 function toast(value) { throw Error(value); }
 const sent = [];
 async function api(path, options) { sent.push({path, body: JSON.parse(options.body)}); return ui.data; }
-''' + functions("selectedEvidencePaths", "attemptEvidencePayload", "evidenceFormValues", "submitAttempt", "sendMessage", "submitComposer") + r'''
+''' + functions("selectedEvidencePaths", "attemptEvidencePayload", "evidenceFormValues", "submitAttempt",
+                "composerDraftKey", "sendMessage", "submitComposer") + r'''
 (async () => {
   els.evidencePaths.value = ['src/main.py', 'notes.txt'].join('\n');
   els.attemptPrediction.value = 'I expect an empty result';
@@ -48,13 +49,15 @@ async function api(path, options) { sent.push({path, body: JSON.parse(options.bo
   els.attemptObservedResult.value = 'It returned two rows';
   els.message.value = 'ordinary question';
   await sendMessage({preventDefault() {}});
-  assert.deepEqual(sent[0].body, {message: 'ordinary question', conversation_id: 'A'});
+  assert.deepEqual(sent[0].body, {message: 'ordinary question', conversation_id: 'A', mode_revision: 0});
   assert.equal(els.attemptPrediction.value, 'I expect an empty result');
+  ui.attachmentDrafts.set('A|teach', [{path: 'chat-only.txt'}]);
   els.message.value = 'my explanation';
   await submitAttempt();
   assert.equal(sent[1].path, '/api/workspace/learning/attempt');
   assert.deepEqual(sent[1].body, {answer: 'my explanation', paths: ['src/main.py', 'notes.txt'],
-    prediction: 'I expect an empty result', confidence: 0, observed_result: 'It returned two rows', conversation_id: 'A'});
+    prediction: 'I expect an empty result', confidence: 0, observed_result: 'It returned two rows', conversation_id: 'A', mode_revision: 0});
+  assert.deepEqual(ui.attachmentDrafts.get('A|teach'), [{path: 'chat-only.txt'}]);
   assert.equal(els.evidencePaths.value, '');
   els.evidencePaths.value = '../secret.txt';
   assert.throws(selectedEvidencePaths, /相对文件路径/);

@@ -157,6 +157,11 @@ class LLMClient:
         """Return one completion using the provider's JSON output mode."""
         return self._complete(messages, max_tokens=max_tokens, json_mode=True)
 
+    def summarize_context(self, messages, *, max_tokens=1800, cancel_event=None):
+        """Return a cancellable JSON summary without giving the summarizer tools."""
+        return self._complete(messages, max_tokens=max_tokens, json_mode=True,
+                              cancel_event=cancel_event)
+
     def complete_tool_call(
         self,
         messages: Sequence[Mapping[str, Any]],
@@ -271,6 +276,7 @@ class LLMClient:
         *,
         max_tokens: int,
         json_mode: bool,
+        cancel_event=None,
     ) -> str:
         if not messages:
             raise ValueError("At least one chat message is required.")
@@ -287,7 +293,7 @@ class LLMClient:
         if json_mode:
             request["response_format"] = {"type": "json_object"}
 
-        response = self._create_with_retry(request)
+        response = self._create_with_retry(request, cancel_event=cancel_event)
 
         try:
             choice = response.choices[0]

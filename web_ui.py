@@ -379,7 +379,8 @@ class MoreThanDoneRequestHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/security":
             self._json(200, {"ready": True})
             return
-        if parsed.path in {"/api/workspace/portfolio", "/api/workspace/history", "/api/workspace/practice-copy", "/api/workspace/attachment-paths"}:
+        if parsed.path in {"/api/workspace/portfolio", "/api/workspace/history", "/api/workspace/practice-copy",
+                           "/api/workspace/attachment-paths"}:
             try:
                 if parsed.path.endswith("/portfolio"):
                     result = self.server.workspace.portfolio()
@@ -558,8 +559,13 @@ class MoreThanDoneRequestHandler(BaseHTTPRequestHandler):
                     state = self.server.workspace.edit_conversation(payload.get("id"), payload.get("action"), payload.get("value"))
                 elif self.path == "/api/workspace/config":
                     state = self.server.workspace.save_config(payload)
+                elif self.path == "/api/workspace/mode":
+                    state = self.server.workspace.set_mode(
+                        payload.get("mode"), conversation_id=payload.get("conversation_id") or "",
+                        mode_revision=payload.get("mode_revision"))
                 elif self.path == "/api/workspace/chat":
                     state = self.server.workspace.send(payload.get("message"), conversation_id=payload.get("conversation_id") or "",
+                                                       mode_revision=payload.get("mode_revision"),
                                                        attachments=payload.get("attachments"))
                 elif self.path == "/api/workspace/chat/choice":
                     if ("option_index" in payload) == ("other" in payload):
@@ -567,16 +573,20 @@ class MoreThanDoneRequestHandler(BaseHTTPRequestHandler):
                     state = self.server.workspace.answer_choice(
                         payload.get("question_id"), conversation_id=payload.get("conversation_id"),
                         option_index=payload.get("option_index"), other=payload.get("other"),
+                        mode_revision=payload.get("mode_revision"),
                     )
                 elif self.path == "/api/workspace/approve":
                     state = self.server.workspace.approve(payload.get("id"), payload.get("allow"))
                 elif self.path == "/api/workspace/cancel":
-                    state = self.server.workspace.cancel()
+                    state = self.server.workspace.cancel(conversation_id=payload.get("conversation_id"),
+                                                         run_id=payload.get("run_id"))
                 elif self.path == "/api/workspace/learning/action":
-                    state = self.server.workspace.teaching_action(payload.get("action"), conversation_id=payload.get("conversation_id") or "")
+                    state = self.server.workspace.teaching_action(payload.get("action"), conversation_id=payload.get("conversation_id") or "",
+                                                                  mode_revision=payload.get("mode_revision"))
                 elif self.path == "/api/workspace/learning/attempt":
                     state = self.server.workspace.submit_attempt(
                         payload.get("answer"), conversation_id=payload.get("conversation_id") or "",
+                        mode_revision=payload.get("mode_revision"),
                         paths=payload.get("paths"), prediction=payload.get("prediction"),
                         confidence=payload.get("confidence"), observed_result=payload.get("observed_result"))
                 elif self.path == "/api/workspace/learning/challenge":
@@ -584,12 +594,14 @@ class MoreThanDoneRequestHandler(BaseHTTPRequestHandler):
                 elif self.path == "/api/workspace/learning/prediction":
                     state = self.server.workspace.record_prediction(
                         payload.get("prediction"), payload.get("confidence"),
-                        conversation_id=payload.get("conversation_id") or "")
+                        conversation_id=payload.get("conversation_id") or "", mode_revision=payload.get("mode_revision"))
                 elif self.path == "/api/workspace/practice-copy":
                     state = self.server.workspace.make_practice_copy(payload.get("paths"),
-                                                                    conversation_id=payload.get("conversation_id") or "")
+                                                                    conversation_id=payload.get("conversation_id") or "",
+                                                                    mode_revision=payload.get("mode_revision"))
                 elif self.path == "/api/workspace/practice-reset":
-                    state = self.server.workspace.practice(reset=True, conversation_id=payload.get("conversation_id") or "")
+                    state = self.server.workspace.practice(reset=True, conversation_id=payload.get("conversation_id") or "",
+                                                           mode_revision=payload.get("mode_revision"))
                 else:
                     self._json(404, {"error": "找不到请求的操作。"})
                     return

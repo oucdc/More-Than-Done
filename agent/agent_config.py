@@ -28,6 +28,7 @@ class AgentConfig:
     reasoning_level: str = "medium"
     key_source: str = "none"
     permission_mode: str = "custom"
+    context_window: int = 96_000
     require_workspace: InitVar[bool] = True
 
     def __post_init__(self, require_workspace: bool) -> None:
@@ -41,6 +42,8 @@ class AgentConfig:
             raise ValueError("base_url must be non-empty text.")
         if self.reasoning_level not in {"low", "medium", "high"}:
             raise ValueError("reasoning_level must be low, medium, or high.")
+        if type(self.context_window) is not int or not 8_192 <= self.context_window <= 256_000:
+            raise AgentConfigError("上下文预算须为 8192 到 256000 的整数。")
         if not isinstance(self.permission_mode, str) or self.permission_mode not in PERMISSION_LABELS:
             raise ValueError("Unknown permission mode.")
         if self.permission_mode in PERMISSION_PRESETS:
@@ -73,6 +76,7 @@ class AgentConfig:
             "confirm_write": self.confirm_write,
             "confirm_shell": self.confirm_shell,
             "reasoning_level": self.reasoning_level,
+            "context_window": self.context_window,
             "permission_mode": self.permission_mode,
             "permission_label": PERMISSION_LABELS[self.permission_mode],
             "api_key_configured": self.key_configured,
@@ -176,6 +180,7 @@ class AgentConfigStore:
             reasoning_level=reasoning_level,
             key_source=key_source,
             permission_mode=permission_mode,
+            context_window=document.get("context_window", 96_000),
             require_workspace=require_workspace,
         )
 
@@ -239,6 +244,7 @@ class AgentConfigStore:
             reasoning_level=reasoning_level,
             key_source="config" if api_key else ("environment" if settings.api_key else "none"),
             permission_mode=permission_mode,
+            context_window=payload.get("context_window", current.context_window),
             require_workspace="workspace" in payload,
         )
         self.save(config)
@@ -259,6 +265,7 @@ class AgentConfigStore:
             "confirm_write": config.confirm_write,
             "confirm_shell": config.confirm_shell,
             "reasoning_level": config.reasoning_level,
+            "context_window": config.context_window,
             "permission_mode": config.permission_mode,
         }
         encoded = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8")

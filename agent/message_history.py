@@ -77,31 +77,32 @@ def model_history(messages, limit=200, *, max_chars=120_000):
             break
         selected.append(turn)
         size += len(turn)
+    chronological = [message for turn in reversed(selected) for message in turn]
+    return _bound_chars(repair_tool_pairs(chronological), max_chars)
+
+
+def repair_tool_pairs(messages):
+    """Represent missing results as unknown without changing the saved batch."""
     result = []
     pending = {}
 
     def complete_pending():
         for call_id in pending:
             result.append({"role": "tool", "tool_call_id": call_id,
-                           "content": json.dumps({"ok": False, "cancelled": True,
-                                                  "error": "历史工具调用已中断，未取得结果。"}, ensure_ascii=False)})
+                           "content": json.dumps({"ok": False, "cancelled": True, "outcome_unknown": True,
+                                                  "error": "历史工具调用已中断，未取得结果。操作可能已发生，请先核实再决定是否重试。"}, ensure_ascii=False)})
         pending.clear()
 
-    for turn in reversed(selected):
-        for message in turn:
-            if message.get("role") == "tool":
-                call_id = message.get("tool_call_id")
-                if call_id in pending:
-                    result.append(message)
-                    del pending[call_id]
-                continue
-            complete_pending()
-            if message.get("role") == "user" and "attachments" in message:
-                content = message["content"] + "\n\n[附件资料]\n" + json.dumps(message["attachments"], ensure_ascii=False)
-                result.append({"role": "user", "content": content})
-            else:
+    for message in messages:
+        if message.get("role") == "tool":
+            call_id = message.get("tool_call_id")
+            if call_id in pending:
                 result.append(message)
-            if message.get("role") == "assistant":
-                pending.update({call["id"]: True for call in message.get("tool_calls", []) if call.get("id")})
+                del pending[call_id]
+            continue
+        complete_pending()
+        result.append(message)
+        if message.get("role") == "assistant":
+            pending.update({call["id"]: True for call in message.get("tool_calls", []) if call.get("id")})
     complete_pending()
-    return _bound_chars(result, max_chars)
+    return result

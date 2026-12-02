@@ -160,23 +160,46 @@ def test_user_and_completed_tool_are_saved_while_the_next_model_request_is_runni
         release.set()
 
 
-def test_failed_initial_checkpoint_does_not_start_the_model(workbench, monkeypatch):
+@pytest.mark.parametrize("case", ["do", "hint", "attempt", "advance", "blocked_navigation"])
+def test_failed_initial_checkpoint_does_not_start_or_persist_the_turn(workbench, monkeypatch, case):
     server, records, _ = workbench
     called = []
     server.agent.client_factory = lambda settings: called.append(settings)
-    before = records.path.read_bytes()
     chat_id = server.workspace.snapshot()["active_conversation_id"]
+    path = "/api/workspace/chat"
+    payload = {"message": "不能启动", "conversation_id": chat_id}
+    if case == "do":
+        server.workspace.set_mode("do", conversation_id=chat_id, mode_revision=0)
+    else:
+        kind = "explain" if case == "advance" else "guided"
+        server.agent.lesson.plan({"goal": "整理表格", "steps": [
+            {"title": "观察表头", "kind": kind, "task": "检查列名", "success_criteria": "说明理由"}]})
+        if case == "hint":
+            path = "/api/workspace/learning/action"
+            payload = {"conversation_id": chat_id, "action": "hint"}
+        elif case == "attempt":
+            path = "/api/workspace/learning/attempt"
+            payload = {"conversation_id": chat_id, "answer": "已检查列名。"}
+        else:
+            payload["message"] = "继续"
+    initial = server.workspace.snapshot()
+    before = records.path.read_bytes()
 
     def fail(document):
         raise ConversationStoreError("模拟检查点保存失败")
 
     with monkeypatch.context() as patch:
         patch.setattr(records, "save", fail)
-        status, body = post(server, "/api/workspace/chat", {"message": "不能启动", "conversation_id": chat_id})
+        status, body = post(server, path, payload)
         assert status == 400 and "检查点" in body["error"]
         assert not called
         assert server.agent.worker is None
         assert records.path.read_bytes() == before
+    with urlopen(f"http://127.0.0.1:{server.server_port}/api/workspace/state", timeout=5) as response:
+        restored = json.load(response)
+    for field in ("events", "next_id", "lesson", "task", "status", "run_id", "active_conversation"):
+        assert restored[field] == initial[field], field
+    assert records.path.read_bytes() == before
 
 
 def test_unfinished_shutdown_keeps_data_directory_owned(workbench):

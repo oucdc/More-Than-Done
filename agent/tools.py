@@ -23,6 +23,10 @@ class ToolPermissionError(RuntimeError):
     """Raised when a tool call is outside the user-granted permissions."""
 
 
+class OperationCheckpointError(RuntimeError):
+    """The application could not save the record required before an operation."""
+
+
 ApprovalFn = Callable[[str, dict[str, Any]], bool]
 
 
@@ -260,19 +264,22 @@ class ToolRuntime:
         self.approval = approval
         self.notebook = notebook if notebook is not None else GuidanceNotebook()
         self.cancel_event = cancel_event
+        self.before_effect: Callable[[], None] | None = None
         self._operation_approved = False
         self._active_tool = ""
         self._active_arguments: dict[str, Any] = {}
 
-    def execute(self, name: str, arguments: dict[str, Any]) -> str:
+    def execute(self, name: str, arguments: dict[str, Any], *, record_observation: bool = True) -> str:
         self._operation_approved = False
         self._active_tool = name
         self._active_arguments = arguments
         try:
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                raise InterruptedError("操作已取消，未执行。")
             if not self.root.is_dir():
-                raise ToolPermissionError("工作区文件夹不存在，请重新选择文件夹。")
+                raise FileNotFoundError("工作区文件夹不存在，请重新选择文件夹。")
             if not isinstance(arguments, dict):
-                raise ToolPermissionError("工具参数必须是 JSON 对象。")
+                raise ValueError("工具参数必须是 JSON 对象。")
             if name == "plan_learning":
                 return json.dumps({"ok": True, "lesson": self.notebook.plan(arguments)}, ensure_ascii=False)
             if name == "review_learning_attempt":
@@ -287,17 +294,21 @@ class ToolRuntime:
                 "run_command": self._run_command,
             }.get(name)
             if handler is None:
-                raise ToolPermissionError(f"未知工具：{name}")
+                raise ValueError(f"未知工具：{name}")
             result = handler(arguments)
-            if name == "read_file":
+            if name == "read_file" and record_observation:
                 self.notebook.observe({"type": "file_read", "path": result.get("path"), "size": result.get("size"), "truncated": result.get("truncated", False)})
-            elif name == "write_file" or (name == "run_command" and result.get("execution") != "read_only_check"):
+            elif self.before_effect is None and (name == "write_file" or (name == "run_command" and result.get("execution") != "read_only_check")):
                 self.notebook.record_agent_execution()
             return json.dumps({"ok": True, **result}, ensure_ascii=False)
         except ToolPermissionError as exc:
-            return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+            return json.dumps({"ok": False, "denied": True, "error": str(exc)}, ensure_ascii=False)
+        except InterruptedError as exc:
+            return json.dumps({"ok": False, "cancelled": True, "error": str(exc)}, ensure_ascii=False)
         except (OSError, ValueError, TypeError) as exc:
             return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
+        except OperationCheckpointError:
+            raise
         except Exception as exc:  # keep the agent loop alive on unexpected tool failures
             return json.dumps(
                 {"ok": False, "error": f"工具执行失败：{type(exc).__name__}"},
@@ -308,14 +319,14 @@ class ToolRuntime:
         if raw is None:
             raw = "."
         if not isinstance(raw, str) or not raw.strip():
-            raise ToolPermissionError("路径不能为空。")
+            raise ValueError("路径不能为空。")
         candidate = Path(raw).expanduser()
         if not candidate.is_absolute():
             candidate = self.root / candidate
         try:
             resolved = candidate.resolve()
         except OSError as exc:
-            raise ToolPermissionError(f"无法解析路径：{raw}") from exc
+            raise ValueError(f"无法解析路径：{raw}") from exc
         try:
             resolved.relative_to(self.root)
         except ValueError as exc:
@@ -325,7 +336,7 @@ class ToolRuntime:
                 if not self._ask(self._active_tool, {**self._active_arguments, "resolved_path": str(resolved), "outside_workspace": True}):
                     raise ToolPermissionError("用户拒绝了这次工作区外访问。")
         if must_exist and not resolved.exists():
-            raise ToolPermissionError(f"路径不存在：{raw}")
+            raise FileNotFoundError(f"路径不存在：{raw}")
         return resolved
 
     def _require_read(self) -> None:
@@ -350,6 +361,8 @@ class ToolRuntime:
         if self.approval is None:
             raise ToolPermissionError("当前没有可用的批准通道，操作被拒绝。")
         allowed = self.approval(tool, args)
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise InterruptedError("等待批准时已取消，操作未执行。")
         self._operation_approved = bool(allowed)
         return allowed
 
@@ -363,7 +376,7 @@ class ToolRuntime:
         self._require_read()
         path = self._path(args.get("path", "."), must_exist=True)
         if not path.is_dir():
-            raise ToolPermissionError("目标不是目录。")
+            raise NotADirectoryError("目标不是目录。")
         entries = []
         for item in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.casefold())):
             try:
@@ -387,7 +400,7 @@ class ToolRuntime:
         self._require_read()
         path = self._path(args.get("path"), must_exist=True)
         if not path.is_file():
-            raise ToolPermissionError("目标不是文件。")
+            raise ValueError("目标不是文件。")
         self._forbid_sensitive(path)
         try:
             max_chars = int(args.get("max_chars", 20_000))
@@ -399,7 +412,7 @@ class ToolRuntime:
 
         size = path.stat().st_size
         if size > 2_000_000:
-            raise ToolPermissionError("文件超过 2MB，无法直接读取。")
+            raise ValueError("文件超过 2MB，无法直接读取。")
         data = path.read_bytes()
         try:
             text = data.decode("utf-8")
@@ -407,7 +420,7 @@ class ToolRuntime:
             try:
                 text = data.decode("utf-8-sig")
             except UnicodeDecodeError as exc:
-                raise ToolPermissionError("文件不是 UTF-8 文本（可能是二进制文件）。") from exc
+                raise ValueError("文件不是 UTF-8 文本（可能是二进制文件）。") from exc
         truncated = len(text) > max_chars
         return {
             "path": self._relative(path),
@@ -420,11 +433,11 @@ class ToolRuntime:
         try:
             from pypdf import PdfReader
         except ImportError as exc:
-            raise ToolPermissionError("读取 PDF 需要 pypdf，请先安装依赖。") from exc
+            raise ValueError("读取 PDF 需要 pypdf，请先安装依赖。") from exc
 
         reader = PdfReader(str(path))
         if reader.is_encrypted:
-            raise ToolPermissionError("PDF 已加密，无法读取。")
+            raise ValueError("PDF 已加密，无法读取。")
         chunks: list[str] = []
         total = 0
         pages_read = 0
@@ -446,7 +459,7 @@ class ToolRuntime:
             total += len(chunk)
         content = "".join(chunks).strip()
         if not content:
-            raise ToolPermissionError("PDF 未提取到文本；它可能是扫描件，需要 OCR。")
+            raise ValueError("PDF 未提取到文本；它可能是扫描件，需要 OCR。")
         return {
             "path": self._relative(path),
             "content": content,
@@ -459,12 +472,14 @@ class ToolRuntime:
         self._forbid_sensitive(path)
         content = args.get("content")
         if not isinstance(content, str):
-            raise ToolPermissionError("content 必须是文本。")
+            raise ValueError("content 必须是文本。")
         self._forbid_sensitive(path, content)
         encoded = content.encode("utf-8")
         if len(encoded) > 2_000_000:
-            raise ToolPermissionError("写入内容超过 2MB 限制。")
+            raise ValueError("写入内容超过 2MB 限制。")
         self._require_write(args)
+        if self.before_effect is not None:
+            self.before_effect()
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path: Path | None = None
         try:
@@ -492,11 +507,11 @@ class ToolRuntime:
         self._require_read()
         pattern = args.get("pattern")
         if not isinstance(pattern, str) or not pattern:
-            raise ToolPermissionError("pattern 必须是非空文本。")
+            raise ValueError("pattern 必须是非空文本。")
         try:
             regex = re.compile(pattern)
         except re.error as exc:
-            raise ToolPermissionError(f"正则表达式无效：{exc}") from exc
+            raise ValueError(f"正则表达式无效：{exc}") from exc
         base = self._path(args.get("path", "."), must_exist=True)
         include = args.get("include", "*")
         if not isinstance(include, str) or not include:
@@ -540,12 +555,12 @@ class ToolRuntime:
     def _run_command(self, args: dict[str, Any]) -> dict[str, Any]:
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():
-            raise ToolPermissionError("command 必须是非空文本。")
+            raise ValueError("command 必须是非空文本。")
         if len(command) > 4_000:
-            raise ToolPermissionError("命令过长。")
+            raise ValueError("命令过长。")
         cwd = self._path(args.get("cwd", "."), must_exist=True)
         if not cwd.is_dir():
-            raise ToolPermissionError("cwd 不是目录。")
+            raise NotADirectoryError("cwd 不是目录。")
         self._require_shell(args)
         check = read_only_check(command)
         if check:
@@ -566,6 +581,8 @@ class ToolRuntime:
             return {"ok": False, "command": command, "cwd": self._relative(cwd), "cancelled": True,
                     "timed_out": False, "returncode": None, "stdout": "", "stderr": "", "hint": "操作已取消，未启动命令。"}
         env, environment = command_environment(self.root)
+        if self.before_effect is not None:
+            self.before_effect()
         result = run_local_command(command, cwd, env, timeout, self.cancel_event)
         result.update({"command": command, "cwd": self._relative(cwd), "shell": environment["shell"],
                        "python": environment["python"], "timeout_seconds": timeout})

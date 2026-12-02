@@ -14,6 +14,7 @@ import uuid
 
 from config import PROJECT_ROOT
 from learning.guidance import GuidanceNotebook
+from agent.task_state import TaskState
 
 
 class ConversationStoreError(RuntimeError):
@@ -146,8 +147,16 @@ class ConversationStore:
                     raise ConversationStoreError(f"对话中的 {flag} 字段无效，原文件已保留。")
             try:
                 lesson = GuidanceNotebook(raw.get("lesson")).export()
+                task = TaskState(raw.get("task")).export()
             except (ValueError, TypeError) as exc:
-                raise ConversationStoreError("对话中的教学记录无效，原文件已保留。") from exc
+                raise ConversationStoreError("对话中的教学或任务记录无效，原文件已保留。") from exc
+            mode = raw.get("agent_mode", "teach")
+            mode_revision = raw.get("mode_revision", 0)
+            if mode not in ("teach", "do") or type(mode_revision) is not int or mode_revision < 0:
+                raise ConversationStoreError("对话模式记录无效，原文件已保留。")
+            checkpoints = raw.get("context_checkpoints", {})
+            if not isinstance(checkpoints, dict):
+                checkpoints = {}
             conversations.append({
                 "id": conversation_id,
                 "project_id": project_id,
@@ -160,6 +169,11 @@ class ConversationStore:
                 "messages": [item for item in messages if isinstance(item, dict)],
                 "events": [item for item in events if isinstance(item, dict)],
                 "lesson": lesson,
+                "agent_mode": mode,
+                "mode_revision": mode_revision,
+                "task": task,
+                "context_checkpoints": {key: checkpoints[key][-4:] for key in ("teach", "do")
+                                        if isinstance(checkpoints.get(key), list)},
             })
             conversation_ids.add(conversation_id)
 
@@ -258,4 +272,8 @@ class ConversationStore:
             "messages": [],
             "events": [],
             "lesson": GuidanceNotebook.empty(),
+            "agent_mode": "teach",
+            "mode_revision": 0,
+            "task": TaskState().export(),
+            "context_checkpoints": {},
         }

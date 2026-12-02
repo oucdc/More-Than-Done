@@ -384,10 +384,14 @@ class GuidanceNotebook:
             self.state["observations"] = (self.state["observations"] + [{**observation, "step_id": self.current["id"], "submission_id": self.state["submission"]["id"] if self.state["submission"] else None}])[-20:]
 
     @synchronized
-    def record_agent_execution(self):
+    def record_agent_execution(self, *, preserve_mode=False, affect_submission=True):
         """Agent work during review must never be credited as learner-authored work."""
-        self.help("demonstrate")
-        if self.state["submission"] is not None:
+        if preserve_mode:
+            if self.current:
+                self.current["answer_viewed"] = True
+        else:
+            self.help("demonstrate")
+        if affect_submission and self.state["submission"] is not None:
             self.state["submission"]["answer_viewed"] = True
 
     @synchronized
@@ -434,3 +438,15 @@ class GuidanceNotebook:
                 "recent_attempts": [evidence_summary(record) for record in self.state["attempts"][-5:]],
                 "observations": deepcopy(self.state["observations"][-5:]),
                 "completed": bool(self.state["steps"]) and self.current is None}
+
+    @synchronized
+    def read_submission_artifact(self, index, offset=0):
+        submission = self.state.get("submission")
+        artifacts = submission.get("artifacts", []) if submission else []
+        if type(index) is not int or not 0 <= index < len(artifacts) or type(offset) is not int or offset < 0:
+            raise ValueError("作品编号或读取位置无效。")
+        item = artifacts[index]
+        content = item["content"]
+        end = min(offset + 1400, len(content))
+        return {"path": item["path"], "hash": item["hash"], "offset": offset, "content": content[offset:end],
+                "next_offset": end if end < len(content) else None}

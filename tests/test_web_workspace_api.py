@@ -38,10 +38,11 @@ def request(base, path, *, method="GET", payload=None):
         return exc.code, exc.read().decode("utf-8")
 
 
-def test_chat_attachments_from_workspace_and_local_picker_reach_the_model(tmp_path):
+def test_chat_attachments_reach_both_modes_and_stay_in_chat_history(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    (workspace / "notes.txt").write_text("工作区附件正文", encoding="utf-8")
+    notes = workspace / "notes.txt"
+    notes.write_text("工作区附件正文", encoding="utf-8")
     (workspace / ".env").write_text("DEEPSEEK_API_KEY=example", encoding="utf-8")
     config = AgentConfigStore(tmp_path / "agent_config.json", settings_loader=no_env_settings)
     config.update({"workspace": str(workspace), "api_key": "test-only"})
@@ -53,15 +54,26 @@ def test_chat_attachments_from_workspace_and_local_picker_reach_the_model(tmp_pa
 
     class AttachmentClient(FakeClient):
         def complete_tool_call(self, messages, *, tools, max_tokens):
-            received.append(messages[-1])
+            received.append(messages)
             return super().complete_tool_call(messages, tools=tools, max_tokens=max_tokens)
 
     server.agent.client_factory = lambda _settings: AttachmentClient()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{server.server_port}"
-    chat = {"message": "比较两个附件", "conversation_id": conversation_id}
+    target = {"conversation_id": conversation_id, "mode_revision": 0}
+    chat = {**target, "message": "比较两个附件"}
+
+    def wait_for_turn():
+        worker = server.agent.worker
+        if worker is not None:
+            worker.join(5)
+            assert not worker.is_alive()
+        assert server.agent.snapshot()["status"] == "idle"
+
     try:
+        status, body = request(base, f"/api/workspace/attachment-paths?q=notes&conversation_id={conversation_id}")
+        assert status == 200 and json.loads(body)["paths"] == ["notes.txt"]
         status, body = request(base, f"/api/workspace/attachment-paths?conversation_id={conversation_id}")
         assert status == 200 and json.loads(body)["paths"] == ["notes.txt"]
         status, _ = request(base, "/api/workspace/chat", method="POST", payload={**chat, "attachments": [{"path": ".env"}]})
@@ -70,17 +82,31 @@ def test_chat_attachments_from_workspace_and_local_picker_reach_the_model(tmp_pa
             {"path": "notes.txt"}, {"name": "picked.md", "content": "本机附件正文"},
         ]})
         assert status == 200
-        deadline = time.monotonic() + 5
-        while server.agent.snapshot()["status"] != "idle" and time.monotonic() < deadline:
-            time.sleep(0.02)
-        user_message, = received
-        assert set(user_message) == {"role", "content"}
-        assert "工作区附件正文" in user_message["content"] and "本机附件正文" in user_message["content"]
+        wait_for_turn()
+        teach, = received
+        assert "你是导师" in teach[0]["content"]
+        assert set(teach[-1]) == {"role", "content"}
+        assert "工作区附件正文" in teach[-1]["content"] and "本机附件正文" in teach[-1]["content"]
+
+        status, body = request(base, "/api/workspace/mode", method="POST", payload={**target, "mode": "do"})
+        assert status == 200 and json.loads(body)["mode_revision"] == 1
+        payload = {**target, "message": "整理附件", "attachments": [{"path": "notes.txt"}]}
+        status, body = request(base, "/api/workspace/chat", method="POST", payload=payload)
+        assert status == 409 and "模式已切换" in body and len(received) == 1
+        notes.write_text("重新读取的文件内容", encoding="utf-8")
+        status, _ = request(base, "/api/workspace/chat", method="POST", payload={**payload, "mode_revision": 1})
+        assert status == 200
+        wait_for_turn()
+        assert "当前是做事模式" in received[1][0]["content"]
+        assert "重新读取的文件内容" in received[1][-1]["content"]
         saved = conversations.load()["conversations"][0]
         assert saved["title"] == chat["message"]
+        assert saved["lesson"]["attempts"] == []
+        user_message = next(message for message in saved["messages"] if message["role"] == "user")
+        assert user_message["attachments"] == [{"name": "notes.txt", "content": "工作区附件正文"},
+                                                {"name": "picked.md", "content": "本机附件正文"}]
         display = next(event["text"] for event in saved["events"] if event["kind"] == "user")
-        assert "notes.txt" in display and "picked.md" in display
-        assert "附件正文" not in display
+        assert "notes.txt" in display and "picked.md" in display and "附件正文" not in display
     finally:
         server.shutdown()
         server.server_close()
@@ -114,7 +140,7 @@ def test_workspace_page_and_api_flow(tmp_path):
     try:
         status, body = request(base, "/workspace")
         assert status == 200
-        assert "LEARNING WORKSPACE" in body
+        assert "带我学会" in body and "帮我完成" in body
         assert "学习导航" in body
         assert "提交我的尝试" in body
         assert "项目" in body
@@ -386,6 +412,66 @@ def test_workspace_choice_round_trip_validates_the_active_question_and_conversat
         question_id = chat("请问我还有什么要补充")["active_question_id"]
         assert chat("我直接在聊天框回复。")["active_question_id"] is None
         assert answer(other="迟到的回复")[0] == 409
+
+
+def test_mode_endpoint_switches_the_workbench_and_rejects_stale_requests(tmp_path):
+    with choice_workbench(tmp_path) as (server, client, base):
+        chat = server.workspace.snapshot()["active_conversation_id"]
+        target = {"conversation_id": chat, "mode_revision": 0}
+        status, body = request(base, "/api/workspace/mode", method="POST", payload={**target, "mode": "do"})
+        state = json.loads(body)
+        assert status == 200 and state["agent_mode"] == "do" and state["mode_revision"] == 1
+        assert request(base, "/api/workspace/chat", method="POST", payload={**target, "message": "迟到的消息"})[0] == 409
+        target["mode_revision"] = 1
+        assert request(base, "/api/workspace/learning/attempt", method="POST", payload={**target, "answer": "暂停的学习"})[0] == 409
+        assert request(base, "/api/workspace/chat", method="POST", payload={**target, "message": "请问我"})[0] == 200
+        state = wait_for_choice_turn(server, base)
+        assert "update_task_plan" in client.model_inputs[-1][1]
+        assert "plan_learning" not in client.model_inputs[-1][1]
+        assert state["active_question_id"] is not None
+
+
+def test_stop_only_cancels_the_run_that_was_visible_when_clicked(tmp_path):
+    with choice_workbench(tmp_path) as (server, _, base):
+        releases = []
+
+        class WaitingClient:
+            def __init__(self):
+                self.release = threading.Event()
+                releases.append(self.release)
+
+            def complete_tool_call(self, messages, **kwargs):
+                assert self.release.wait(5)
+                return SimpleNamespace(content="已收到。", tool_calls=None)
+
+            def cancel(self):
+                self.release.set()
+
+        server.agent.client_factory = lambda _: WaitingClient()
+        chat = server.workspace.snapshot()["active_conversation_id"]
+
+        def post(path, **payload):
+            code, body = request(base, "/api/workspace/" + path, method="POST", payload=payload)
+            return code, json.loads(body)
+
+        try:
+            runs = []
+            for turn in ("第一轮", "第二轮"):
+                status, state = post("chat", conversation_id=chat, message=turn)
+                assert status == 200 and state["run_id"]
+                runs.append(state["run_id"])
+                if len(runs) == 2:
+                    assert runs[0] != runs[1]
+                    assert post("cancel", conversation_id=chat, run_id=runs[0])[0] == 409
+                    assert post("cancel", conversation_id="另一个对话", run_id=runs[1])[0] == 409
+                    assert post("cancel", conversation_id=chat)[0] == 409
+                    assert not server.agent.cancel_event.is_set()
+                assert post("cancel", conversation_id=chat, run_id=runs[-1])[0] == 200
+                assert wait_for_choice_turn(server, base)["run_id"] is None
+            assert post("cancel", conversation_id=chat, run_id=runs[-1])[0] == 409
+        finally:
+            for release in releases:
+                release.set()
 
 
 def test_choice_tool_recovers_from_invalid_options_and_cannot_replace_a_learning_review(tmp_path):

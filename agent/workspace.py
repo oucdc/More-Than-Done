@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 import threading
@@ -94,6 +95,10 @@ class WorkspaceManager:
             conversation.get("messages", []),
             conversation.get("events", []),
             conversation.get("lesson"),
+            agent_mode=conversation.get("agent_mode", "teach"),
+            mode_revision=conversation.get("mode_revision", 0),
+            task=conversation.get("task"),
+            context_checkpoints=conversation.get("context_checkpoints"),
         )
         self._loaded_conversation_id = conversation["id"]
 
@@ -153,13 +158,14 @@ class WorkspaceManager:
                         if conversation and item["id"] == conversation["project_id"]), None)
         if conversation is None or project is None:
             return
-        messages, events = self.session.export_conversation()
-        lesson = self.session.lesson.export()
-        if conversation.get("messages") == messages and conversation.get("events") == events and conversation.get("lesson") == lesson:
+        with self.session.lock:
+            messages, events = self.session.export_conversation()
+            fields = {"messages": messages, "events": events, "lesson": self.session.lesson.export(),
+                      "agent_mode": self.session.agent_mode, "mode_revision": self.session.mode_revision,
+                      "task": self.session.task.export(), "context_checkpoints": deepcopy(self.session.context_checkpoints)}
+        if all(conversation.get(key) == value for key, value in fields.items()):
             return
-        conversation["messages"] = messages
-        conversation["events"] = events
-        conversation["lesson"] = lesson
+        conversation.update(fields)
         if not conversation.get("title_custom", False) and conversation.get("title") in (None, "", "新对话"):
             for message in messages:
                 if message.get("role") == "user" and isinstance(message.get("content"), str):
@@ -202,6 +208,7 @@ class WorkspaceManager:
                 "message_count": len(item.get("messages", [])),
                 "pinned": item.get("pinned", False),
                 "archived": item.get("archived", False),
+                "agent_mode": item.get("agent_mode", "teach"),
             }
             for item in conversations
         ]
@@ -516,9 +523,38 @@ class WorkspaceManager:
             self.session.notify_state_change()
             return self._state_locked()
 
-    def _check_target_locked(self, conversation_id: object) -> None:
+    def _check_target_locked(self, conversation_id: object, mode_revision: object = None) -> None:
         if conversation_id is not None and conversation_id != self._loaded_conversation_id:
             raise RuntimeError("对话已切换，请确认当前对话后重新发送。")
+        if mode_revision is not None and (type(mode_revision) is not int or mode_revision != self.session.mode_revision):
+            raise RuntimeError("对话模式已切换，请确认当前模式后重试。")
+
+    def set_mode(self, mode, *, conversation_id, mode_revision) -> dict[str, Any]:
+        with self.lock, self.session.lock:
+            document = self._require_project_locked()
+            self._assert_idle_locked()
+            if mode not in ("teach", "do") or not isinstance(conversation_id, str) or type(mode_revision) is not int:
+                raise ValueError("对话模式、目标或版本无效。")
+            self._check_target_locked(conversation_id, mode_revision)
+            if mode == self.session.agent_mode:
+                return self._state_locked()
+            self._persist_locked(document)
+            conversation = self._active_conversation_locked(document)
+            revision = self.session.mode_revision + 1
+            label = "帮我完成" if mode == "do" else "带我学会"
+            notice = f"已切换至“{label}”。"
+            event = {"id": self.session.next_event_id, "kind": "system",
+                     "text": notice, "time": datetime.now().astimezone().strftime("%H:%M")}
+            events = [*conversation["events"], event]
+            conversation.update(agent_mode=mode, mode_revision=revision, events=events, updated_at=_now())
+            self.conversation_store.save(document)
+            self.session.agent_mode = mode
+            self.session.mode_revision = revision
+            self.session.events.append(event)
+            self.session.next_event_id += 1
+            self.session.notify_state_change()
+            self.revision += 1
+            return self._state_locked()
 
     def attachment_paths(self, query: str, *, conversation_id: object) -> list[str]:
         with self.lock:
@@ -527,22 +563,23 @@ class WorkspaceManager:
             config = self.session.load_config()
         return search_attachment_paths(config, query)
 
-    def send(self, message: object, *, conversation_id: object = None, attachments=None) -> dict[str, Any]:
+    def send(self, message: object, *, conversation_id: object = None, mode_revision=None,
+             attachments=None) -> dict[str, Any]:
         with self.lock:
             self._require_project_locked()
-            self._check_target_locked(conversation_id)
-            captured = []
+            self._check_target_locked(conversation_id, mode_revision)
+            captured = None
             if attachments is not None:
                 self._assert_idle_locked()
                 captured = capture_chat_attachments(self.session.load_config(), attachments)
-            self.session.send(message, artifacts=captured)
+            self.session.send(message, attachments=captured)
             return self._state_locked()
 
     def answer_choice(self, question_id: object, *, conversation_id: object,
-                      option_index: object = None, other: object = None) -> dict[str, Any]:
+                      option_index: object = None, other: object = None, mode_revision=None) -> dict[str, Any]:
         with self.lock:
             self._require_project_locked()
-            self._check_target_locked(conversation_id or "")
+            self._check_target_locked(conversation_id or "", mode_revision)
             self.session.answer_choice(question_id, option_index=option_index, other=other)
             return self._state_locked()
 
@@ -552,25 +589,29 @@ class WorkspaceManager:
             self.session.approve(approval_id, allow)
             return self._state_locked()
 
-    def cancel(self) -> dict[str, Any]:
+    def cancel(self, *, conversation_id: object, run_id: object) -> dict[str, Any]:
         with self.lock:
             self._ensure_locked()
-            self.session.cancel()
+            self._check_target_locked(conversation_id or "")
+            if not isinstance(run_id, str) or not run_id:
+                raise RuntimeError("这次运行已结束或切换，请刷新后再停止。")
+            self.session.cancel(expected_run_id=run_id)
             return self._state_locked()
 
-    def teaching_action(self, action: object, *, conversation_id: object = None) -> dict[str, Any]:
+    def teaching_action(self, action: object, *, conversation_id: object = None, mode_revision=None) -> dict[str, Any]:
         with self.lock:
             self._require_project_locked()
-            self._check_target_locked(conversation_id)
+            self._check_target_locked(conversation_id, mode_revision)
             self.session.teaching_action(action)
             return self._state_locked()
 
     def submit_attempt(self, answer: object, *, conversation_id: object = None,
-                       paths=None, prediction=None, confidence=None, observed_result=None) -> dict[str, Any]:
+                       paths=None, prediction=None, confidence=None, observed_result=None, mode_revision=None) -> dict[str, Any]:
         with self.lock:
             self._require_project_locked()
             self._assert_idle_locked()
-            self._check_target_locked(conversation_id)
+            self._check_target_locked(conversation_id, mode_revision)
+            self.session.require_teaching()
             artifacts = capture_artifacts(self.session.load_config(), paths)
             self.session.send(answer, intent="attempt", artifacts=artifacts,
                               prediction=prediction, confidence=confidence,
@@ -582,11 +623,12 @@ class WorkspaceManager:
             document = self._ensure_locked()
             return build_portfolio(document)
 
-    def record_prediction(self, prediction, confidence=None, *, conversation_id=None):
+    def record_prediction(self, prediction, confidence=None, *, conversation_id=None, mode_revision=None):
         with self.lock, self.session.lock:
             self._require_project_locked()
             self._assert_idle_locked()
-            self._check_target_locked(conversation_id)
+            self._check_target_locked(conversation_id, mode_revision)
+            self.session.require_teaching()
             previous = self.session.lesson.export()
             try:
                 self.session.lesson.record_prediction(prediction, confidence)
@@ -631,11 +673,11 @@ class WorkspaceManager:
                     "before": page[0]["id"] if page else before,
                     "has_more": len(events) > len(page)}
 
-    def make_practice_copy(self, paths, *, conversation_id=None) -> dict[str, Any]:
+    def make_practice_copy(self, paths, *, conversation_id=None, mode_revision=None) -> dict[str, Any]:
         with self.lock:
             self._require_project_locked()
             self._assert_idle_locked()
-            self._check_target_locked(conversation_id)
+            self._check_target_locked(conversation_id, mode_revision)
             workspace = create_practice(self.session.load_config(), paths, self.config_store.path.parent)
             try:
                 return self.create_project({"name": "练习副本 · " + workspace.parent.name[:6],
@@ -649,10 +691,10 @@ class WorkspaceManager:
                     exc.add_note(f"练习临时目录未清理，请保留以便恢复：{cleanup}")
                 raise
 
-    def practice(self, *, reset=False, conversation_id=None) -> dict[str, Any]:
+    def practice(self, *, reset=False, conversation_id=None, mode_revision=None) -> dict[str, Any]:
         with self.lock:
             self._require_project_locked()
-            self._check_target_locked(conversation_id)
+            self._check_target_locked(conversation_id, mode_revision)
             if reset:
                 self._assert_idle_locked()
             state = practice_state(self.session.load_config().workspace,

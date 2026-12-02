@@ -138,8 +138,8 @@ def capture_chat_attachments(config, attachments):
     """Resolve workspace references and validate text explicitly selected by the user."""
     if not isinstance(attachments, list) or len(attachments) > 3:
         raise ValueError("每条消息最多附加 3 个文本文件。")
-    paths = []
     captured = []
+    seen = set()
     root = config.workspace.resolve()
     for item in attachments:
         if not isinstance(item, dict):
@@ -149,11 +149,15 @@ def capture_chat_attachments(config, attachments):
             if not isinstance(raw, str) or not raw.strip() or len(raw) > 4096 or "\0" in raw:
                 raise ValueError("附件路径无效。")
             path = root / raw
-            if not path.resolve().is_relative_to(root):
+            resolved = path.resolve()
+            if not resolved.is_relative_to(root):
                 raise ValueError("请选择当前工作区内的文件。")
             if is_sensitive_path(path):
                 raise ValueError("不能附加凭据文件。")
-            paths.append(raw)
+            if resolved not in seen:
+                artifact, = capture_artifacts(config, [raw])
+                captured.append({"name": artifact["path"], "content": artifact["content"]})
+                seen.add(resolved)
         elif set(item) == {"name", "content"}:
             name, content = item["name"], item["content"]
             if (not isinstance(name, str) or not name.strip() or len(name) > 255
@@ -161,11 +165,11 @@ def capture_chat_attachments(config, attachments):
                 raise ValueError("附件文件名无效。")
             if name.casefold() == ".env.example" or is_sensitive_path(Path(name)):
                 raise ValueError("不能附加凭据文件。")
+            if Path(name).suffix.casefold() == ".pdf":
+                raise ValueError("附件仅支持 UTF-8 文本文件。")
             captured.append({"name": name, "content": content})
         else:
             raise ValueError("附件格式无效。")
-    captured.extend({"name": item["path"], "content": item["content"]}
-                    for item in capture_artifacts(config, paths))
     for item in captured:
         content = item["content"]
         if (not isinstance(content, str) or "\0" in content
