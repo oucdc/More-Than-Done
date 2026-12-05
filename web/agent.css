@@ -79,7 +79,6 @@ code, pre { font-family: "Cascadia Code", Consolas, monospace; }
 }
 .settings-panel { align-self: start; padding: 20px; }
 .panel-heading h1 { margin: 0; font-size: 18px; }
-.panel-hint { display: block; margin-top: 5px; color: var(--muted); font-size: 10px; }
 .settings-form { display: grid; gap: 12px; margin-top: 18px; }
 .field { display: grid; gap: 5px; }
 .field > span { color: #5c5d55; font-size: 11px; font-weight: 600; }
@@ -130,16 +129,6 @@ code, pre { font-family: "Cascadia Code", Consolas, monospace; }
 .ghost-button:disabled { opacity: .4; cursor: not-allowed; }
 .config-note { margin-top: 14px; color: var(--muted); font-size: 10px; line-height: 1.7; }
 .config-note strong { color: var(--accent-dark); }
-.security-note {
-  margin-top: 12px;
-  padding: 10px;
-  border-radius: 8px;
-  background: #fbfaf6;
-  color: #8d8a7d;
-  font-size: 10px;
-  line-height: 1.7;
-}
-.security-note code { color: #6f6c60; }
 
 .agent-panel { display: flex; min-height: calc(100vh - 108px); flex-direction: column; overflow: hidden; }
 .chat-heading {

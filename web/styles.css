@@ -124,9 +124,8 @@ button { color: inherit; }
 .archive-restore:disabled { cursor: not-allowed; opacity: .45; }
 
 .sidebar-footer { display: grid; gap: 10px; margin-top: auto; padding: 14px 7px 1px; border-top: 1px solid #e8e7e1; }
-.connection-indicator, .privacy-note { display: flex; align-items: center; gap: 8px; color: #8c8b82; font-size: 10px; }
+.connection-indicator { display: flex; align-items: center; gap: 8px; color: #8c8b82; font-size: 10px; }
 .connection-dot { width: 7px; height: 7px; border-radius: 50%; background: #78a585; }
-.privacy-note { color: #a19f96; font-size: 9px; }
 .quit-app-button { justify-self: start; padding: 0; border: 0; background: transparent; color: #9b7169; cursor: pointer; font-size: 9px; }
 .quit-app-button:hover { color: #854d43; text-decoration: underline; }
 .agent-link { display: flex; align-items: center; justify-content: space-between; padding: 7px 9px; border: 1px solid #dce6de; border-radius: 7px; background: #f5f8f4; color: #58705f; font-size: 9px; text-decoration: none; }
@@ -210,8 +209,6 @@ button { color: inherit; }
 .send-button:hover:not(:disabled) { background: var(--accent-deep); }
 .send-button:disabled { cursor: default; opacity: .38; }
 .send-arrow { display: grid; width: 17px; height: 17px; place-items: center; border-radius: 5px; background: rgba(255,255,255,.16); font-size: 12px; }
-.composer-footnote { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 9px; color: #aaa99f; font-size: 9px; }
-.footnote-lock { font-size: 11px; }
 .new-session-confirm { display: flex; align-items: center; gap: 9px; padding: 11px 12px; border: 1px solid #e6e8de; border-radius: 9px; background: #f8faf5; color: #76786e; font-size: 10px; }
 .new-session-confirm > span { margin-right: auto; }
 .new-session-confirm button { padding: 7px 10px; border: 1px solid #dfe7dc; border-radius: 7px; background: #fff; color: #47654d; cursor: pointer; font-size: 10px; font-weight: 600; }
@@ -246,9 +243,6 @@ button { color: inherit; }
 .mastery-card p { margin: 0; color: #93866c; font-size: 9px; line-height: 1.6; }
 .mastery-card.verified p { color: #7b927e; }
 .exercise-card p { max-height: 160px; overflow: auto; margin: 10px 0 0; color: #4d504a; font-size: 10px; line-height: 1.7; white-space: pre-wrap; }
-.privacy-card { display: flex; gap: 8px; margin-top: auto; padding: 11px 12px; border: 1px solid #e7e8e1; border-radius: 9px; background: #f9f9f5; color: #87907f; }
-.privacy-card > span { flex: 0 0 auto; font-size: 13px; }
-.privacy-card p { margin: 0; color: #96958a; font-size: 9px; line-height: 1.6; }
 
 .toast-region { position: fixed; z-index: 10; right: 22px; bottom: 20px; display: grid; gap: 8px; }
 .toast { max-width: 340px; padding: 11px 14px; border: 1px solid #e8e5db; border-radius: 9px; background: #fff; box-shadow: 0 10px 30px rgba(30, 31, 27, .12); color: #54544c; font-size: 11px; animation: message-in .18s ease-out; }
@@ -303,5 +297,4 @@ button { color: inherit; }
   .composer-area { padding: 10px 10px 12px; }
   .quick-actions { gap: 5px; }
   .quick-actions button { padding: 6px 7px; }
-  .composer-footnote { font-size: 8px; }
 }

@@ -27,7 +27,7 @@ MODEL_OPTIONS = [
     {
         "id": "deepseek-reasoner",
         "label": "DeepSeek Reasoner",
-        "note": "推理模型；工具调用兼容性取决于服务端",
+        "note": "推理模型",
     },
 ]
 
@@ -564,7 +564,7 @@ class WorkspaceManager:
         return search_attachment_paths(config, query)
 
     def send(self, message: object, *, conversation_id: object = None, mode_revision=None,
-             attachments=None) -> dict[str, Any]:
+             attachments=None, web_search: bool = False) -> dict[str, Any]:
         with self.lock:
             self._require_project_locked()
             self._check_target_locked(conversation_id, mode_revision)
@@ -572,7 +572,7 @@ class WorkspaceManager:
             if attachments is not None:
                 self._assert_idle_locked()
                 captured = capture_chat_attachments(self.session.load_config(), attachments)
-            self.session.send(message, attachments=captured)
+            self.session.send(message, attachments=captured, web_search=web_search)
             return self._state_locked()
 
     def answer_choice(self, question_id: object, *, conversation_id: object,

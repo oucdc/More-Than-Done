@@ -86,7 +86,7 @@
               <span>回复深度</span>
               <select id="reasoning-select" aria-label="回复深度" title="控制回复预算与讲解深度"></select>
             </label>
-            <span class="run-status idle" id="run-status">空闲</span>
+            <span class="run-status idle" id="run-status" role="status">空闲</span>
             <span class="connection-status connecting" id="connection-status" role="status" aria-live="polite">连接中</span>
           </div>
         </header>
@@ -120,7 +120,7 @@
               </div>
               <div class="welcome-chips" id="do-welcome-chips" hidden>
                 <button type="button" data-prompt="请查看这个工作区，梳理主要文件，并告诉我哪些内容还需要我说明。"><svg class="ui-icon" aria-hidden="true"><use href="#i-folder"/></svg><strong>梳理工作区</strong><small>了解主要文件及其用途</small></button>
-                <button type="button" data-prompt="我想完成一个具体任务。请先根据我的描述明确需要交付什么，再按当前权限处理。"><svg class="ui-icon" aria-hidden="true"><use href="#i-check"/></svg><strong>开始一项任务</strong><small>明确要交付的结果</small></button>
+                <button type="button" data-prompt="我想完成一个具体任务。请先帮我明确要交付什么。"><svg class="ui-icon" aria-hidden="true"><use href="#i-check"/></svg><strong>开始一项任务</strong><small>明确要交付的结果</small></button>
               </div>
               </section>
             </div>
@@ -173,6 +173,9 @@
             <div class="composer-bottom">
               <div class="composer-hints">
                 <button class="attachment-button" id="add-attachment" type="button" title="每条消息最多添加 3 个 UTF-8 文本文件" disabled><span class="attachment-icon" aria-hidden="true"></span>添加文件</button>
+                <label class="attachment-button search-toggle">
+                  <input id="web-search" type="checkbox" autocomplete="off" disabled>联网搜索
+                </label>
                 <div class="permission-control">
                   <button class="permissions-button" id="permissions-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="permission-menu">
                     <span class="permission-lock" aria-hidden="true"></span><span id="permission-summary">请求批准</span><span aria-hidden="true">⌄</span>
@@ -182,7 +185,7 @@
                     <button type="button" role="menuitemradio" aria-checked="false" data-permission-mode="request"><span class="permission-icon" aria-hidden="true">☝</span><span class="permission-copy"><strong>请求批准</strong><span>写文件、执行命令前始终询问</span></span><span class="permission-check" aria-hidden="true">✓</span></button>
                     <button type="button" role="menuitemradio" aria-checked="false" data-permission-mode="auto"><span class="permission-icon" aria-hidden="true">◈</span><span class="permission-copy"><strong>帮我批准</strong><span>自动通过工作区内常规操作，其他操作先问</span></span><span class="permission-check" aria-hidden="true">✓</span></button>
                     <button type="button" role="menuitemradio" aria-checked="false" data-permission-mode="full"><span class="permission-icon" aria-hidden="true">⛨</span><span class="permission-copy"><strong>完全访问权限</strong><span>可访问工作区外文件、执行命令和联网，不逐项询问</span></span><span class="permission-check" aria-hidden="true">✓</span></button>
-                    <div class="permission-menu-note" id="permission-menu-note">命令按当前 Windows 用户权限运行。</div>
+                    <div class="permission-menu-note" id="permission-menu-note" hidden></div>
                   </div>
                 </div>
                 <span class="compose-shortcut"><kbd>Shift+Enter</kbd> 换行</span>
@@ -194,7 +197,6 @@
               </div>
             </div>
           </form>
-          <div class="disclaimer" id="composer-note" role="status"></div>
         </div>
         </div>
 
@@ -222,12 +224,11 @@
               </div>
               <div class="assistance-note" id="assistance-note"></div>
               <p class="step-transition-note" id="step-transition-note" role="status"></p>
-              <div class="step-actions"><button class="button primary" id="review-pending-attempt" type="button" hidden>请导师审阅这次尝试</button><button class="button primary" id="retry-learning" type="button" data-learning-action="retry" hidden>重新练习并检验</button><button class="button primary" id="next-step" type="button" data-learning-action="next">继续下一步</button><button class="skip-button" type="button" data-learning-action="skip">跳过（不计掌握）</button></div>
+              <div class="step-actions"><button class="button primary" id="review-pending-attempt" type="button" hidden>请导师审阅这次尝试</button><button class="button primary" id="retry-learning" type="button" data-learning-action="retry" hidden>重新练习并检验</button><button class="button primary" id="next-step" type="button" data-learning-action="next">继续下一步</button><button class="skip-button" type="button" data-learning-action="skip">跳过本步</button></div>
             </section>
             <section class="learning-feedback" id="learning-feedback" hidden></section>
             <section class="lesson-summary" id="lesson-summary"></section>
             <section class="evidence-cards" id="evidence-cards" aria-label="作品与尝试证据" hidden></section>
-            <footer class="lesson-footnote">导师审阅可能有误。系统结合独立练习与迁移检验记录掌握情况。</footer>
           </div>
           </section>
           <section id="task-navigation" hidden aria-label="任务进度">
@@ -279,11 +280,10 @@
         <section class="environment-summary" aria-label="命令运行环境">
           <h3>命令运行环境</h3>
           <dl><dt>命令行</dt><dd id="environment-shell">读取中…</dd><dt>Python</dt><dd id="environment-python">读取中…</dd></dl>
-          <p id="environment-note">这里显示的是本程序实际使用的运行环境。</p>
+          <p id="environment-note"></p>
         </section>
         <label class="clear-key-option"><input id="setting-clear-key" type="checkbox"> 清除已保存的 API Key</label>
 
-        <div class="dialog-note" id="settings-note">Key 只保存在本机 <code>data/agent_config.json</code>，不会提交 Git。</div>
         <div class="dialog-actions">
           <button class="button ghost" value="cancel" type="submit">取消</button>
           <button class="button primary" id="save-settings" type="button">保存设置</button>

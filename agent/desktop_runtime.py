@@ -148,7 +148,7 @@ def ensure_webview2() -> bool:
         return True
     answer = ctypes.windll.user32.MessageBoxW(
         None,
-        "首次启动需要安装微软 WebView2 界面运行组件。\n\n选择“是”将联网下载并安装，完成后自动打开软件。\n这不会上传你的 API Key、项目或聊天记录。\n\n现在安装吗？",
+        "首次启动需要微软 WebView2 界面运行组件。现在下载并安装吗？\n\n安装完成后会自动打开软件。",
         "More Than Done · 首次启动", 0x24,
     )
     return _install_with_progress() if answer == 6 else False

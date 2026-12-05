@@ -85,6 +85,81 @@ def test_agent_reads_workspace_with_tool_and_finishes(tmp_path):
     assert "notes.txt" in str(snapshot["events"])
 
 
+@pytest.mark.parametrize("failure", [False, True])
+def test_web_search_empty_or_failed_still_answers_with_status(tmp_path, monkeypatch, failure):
+    from agent import web_search
+
+    def search(query, *, cancel_event):
+        if failure:
+            raise web_search.WebSearchError("测试服务不可用。")
+        return []
+
+    monkeypatch.setattr(web_search, "search_web", search)
+    session, client, _ = make_session(tmp_path, [assistant(content="未能核实。")])
+    session.send("Python 官网最新版本公告", web_search=True)
+    events = wait_status(session, "idle")["events"]
+    assert any(e["kind"] == "web_search" and ("失败" if failure else "未找到") in e["text"] for e in events)
+    result = client.requests[0]["messages"][-1]["content"]
+    assert ('"status":"error"' if failure else '"status":"empty"') in result
+
+
+def test_web_search_during_independent_exercise_and_review_is_rejected(tmp_path, monkeypatch):
+    from agent import web_search
+
+    monkeypatch.setattr(web_search, "search_web", lambda *_args, **_kwargs: pytest.fail("unexpected search"))
+    session, client, _ = make_session(tmp_path, [])
+    session.lesson.plan({"goal": "比较资料", "steps": [
+        {"title": "练习", "task": "独立比较两份资料", "kind": "independent", "success_criteria": "说明差别"},
+    ]})
+    with pytest.raises(ValueError, match="独立练习"):
+        session.send("找相关答案", web_search=True)
+    session.lesson.submit("我的比较")
+    with pytest.raises(ValueError, match="审阅"):
+        session.send("帮我查证", web_search=True)
+    assert not session.messages and not client.requests
+
+
+def test_search_clarification_is_saved_without_a_lookup_or_a_second_answer(tmp_path, monkeypatch):
+    from agent import web_search
+    import json
+
+    session, client, _ = make_session(tmp_path, [])
+    clarification = "你想了解哪款游戏最近的赛季？"
+    client.complete_json = lambda *args, **kwargs: json.dumps(
+        {"query": "", "keep": [], "clarification": clarification}, ensure_ascii=False)
+    monkeypatch.setattr(web_search, "search_web", lambda *args, **kwargs: pytest.fail("unscoped lookup"))
+    session.messages.append({"role": "user", "content": "我最近在玩两款不同的游戏。"})
+    session.send("最近呢", web_search=True)
+    state = wait_status(session, "idle")
+    assert not client.requests
+    assert session.messages[-1] == {"role": "assistant", "content": clarification}
+    assert state["events"][-1]["text"] == clarification
+
+
+def test_cancelling_web_search_discards_late_sources(tmp_path, monkeypatch):
+    import threading
+    from agent import web_search
+
+    started, release = threading.Event(), threading.Event()
+
+    def search(_query, *, cancel_event):
+        started.set()
+        assert release.wait(5)
+        return [{"title": "迟到结果", "url": "https://example.org", "snippet": ""}]
+
+    monkeypatch.setattr(web_search, "search_web", search)
+    session, client, _ = make_session(tmp_path, [])
+    session.send("Python 官网最新版本公告", web_search=True)
+    try:
+        assert started.wait(5)
+        session.cancel()
+    finally:
+        release.set()
+    snapshot = wait_status(session, "idle")
+    assert not client.requests and not any(e.get("sources") for e in snapshot["events"])
+    assert not any("web_search" in message for message in session.messages)
+
+
 def test_agent_write_waits_for_user_approval(tmp_path):
     session, client, _ = make_session(
         tmp_path,

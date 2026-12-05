@@ -78,11 +78,12 @@ def assistant_text(state):
     return '\n'.join(event.get('text', '') for event in state['events'] if event['kind'] == 'assistant')
 
 
-def test_chat_continue_advances_reviewed_step_before_model_receives_context(tmp_path):
+@pytest.mark.parametrize("search_enabled", [False, True])
+def test_chat_continue_advances_reviewed_step_before_model_receives_context(tmp_path, search_enabled):
     client = ReviewingClient()
     session = make_session(tmp_path, client)
     submit_and_review(session)
-    session.send('继续')
+    session.send('继续', web_search=search_enabled)
     state = finish(session)
     assert state['lesson']['current'] == 1
     assert state['lesson']['steps'][0]['status'] == 'completed'

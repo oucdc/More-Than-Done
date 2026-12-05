@@ -153,9 +153,11 @@ class LLMClient:
         messages: Sequence[Mapping[str, str]],
         *,
         max_tokens: int = 512,
+        cancel_event=None,
     ) -> str:
         """Return one completion using the provider's JSON output mode."""
-        return self._complete(messages, max_tokens=max_tokens, json_mode=True)
+        return self._complete(messages, max_tokens=max_tokens, json_mode=True,
+                              cancel_event=cancel_event)
 
     def summarize_context(self, messages, *, max_tokens=1800, cancel_event=None):
         """Return a cancellable JSON summary without giving the summarizer tools."""

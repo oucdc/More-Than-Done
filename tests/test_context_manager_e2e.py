@@ -21,6 +21,22 @@ def build(context, client=None):
                          cancel_event=threading.Event(), on_compacting=lambda _: None)
 
 
+def test_search_sources_fit_small_budget_and_are_hidden_during_assessment():
+    sources = [{"title": f"第{i}份公告", "url": f"https://example.org/{i}",
+                "snippet": f"摘要{i}" + "文" * 800} for i in range(5)]
+    history = [{"role": "user", "content": "公开公告有何更新？",
+                "web_search": {"status": "ok", "searched_at": "2026-12-03", "sources": sources}}]
+    context = ContextManager(history, {}, mode="teach", window=8192)
+    result = build(context)
+    assert sources[0]["url"] in result[-1]["content"]
+    assert sources[-1]["url"] not in result[-1]["content"] and "部分来源" in result[-1]["content"]
+    assert len(json.dumps(result, ensure_ascii=False).encode()) < context.input_limit(1024)
+    assert len(history[0]["web_search"]["sources"]) == 5
+    assessment = context.build([], tools=[], output_tokens=1024, client=None, cancel_event=threading.Event(),
+                               on_compacting=lambda _: None, include_memory=False)
+    assert assessment == [{"role": "user", "content": "公开公告有何更新？"}]
+
+
 def test_workspace_long_conversation_checkpoint_lookup_restart_and_independent_step(tmp_path):
     correction = "更正，成品的列名必须保留“潮位”。"
     tail = "附加约束：保留材料顺序。"

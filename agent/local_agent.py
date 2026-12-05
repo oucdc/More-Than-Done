@@ -12,12 +12,14 @@ import threading
 from uuid import uuid4
 from typing import Any, Callable
 
+from agent import web_search as search_provider
 from agent.agent_config import AgentConfig, AgentConfigError, AgentConfigStore
 from agent.command_environment import describe_environment
 from agent.context_manager import ContextBudgetError, ContextManager, HISTORY_TOOL
 from agent.errors import LLMClientError
 from agent.guidance_tools import GUIDANCE_TOOL_DEFINITIONS, definition
 from agent.llm_client import LLMClient
+from agent.search_planning import plan_search
 from agent.task_state import TaskState, TASK_TOOL, WORKSPACE_TOOLS
 from agent.tools import TOOL_DEFINITIONS, OperationCheckpointError, ToolRuntime
 from learning.guidance import GuidanceNotebook
@@ -90,6 +92,12 @@ SUBMISSION_TOOL = definition("read_submission_artifact", "按索引分段读取�
     "offset": {"type": "integer", "minimum": 0},
 }, ["index"])
 
+WEB_SEARCH_TOOL = definition("web_search", (
+    "在处理当前任务时核实尚缺的公开事实。如果现有来源跑题、过时或未覆盖关键问题，"
+    "主动换角度查询，再据结果回答。已有足够依据就直接回答。"
+    "focus 写明与当前对话相关的公开主题和需要核实的问题，勿包含本地文件内容、私人资料或凭据。"
+), {"focus": {"type": "string", "minLength": 1, "maxLength": 300}}, ["focus"])
+
 
 def _choice_content(arguments: object) -> tuple[str, list[str]]:
     if not isinstance(arguments, dict) or set(arguments) != {"question", "options"}:
@@ -106,6 +114,13 @@ def _choice_content(arguments: object) -> tuple[str, list[str]]:
     if len(unique) != len(labels) or unique & {"其他", "其它", "other"}:
         raise ValueError("选项不能重复，也不需要提供‘其他’。")
     return question.strip(), labels
+
+
+def _protect_learning_sources(lesson: dict | None) -> bool:
+    """Restrict outside assistance during assessment and review, including after a hint."""
+    return bool(lesson and (lesson.get("pending_review") or lesson.get("submission")
+                            or lesson.get("mode") == "independent"
+                            or (lesson.get("current_step") or {}).get("kind") in {"independent", "transfer"}))
 
 
 def _tool_call_parts(tool_call: Any) -> tuple[str, str, str]:
@@ -144,10 +159,12 @@ class LocalAgent:
         task: TaskState | None = None,
         context_checkpoints: dict | None = None,
         on_compacting: Callable[[bool], None] | None = None,
+        search_more: Callable[[str], dict[str, Any]] | None = None,
     ) -> None:
         self.config = config
         self.client = client
         self.runtime = runtime
+        self.search_more = search_more
         self.emit = emit
         self.messages = messages
         self.cancel_event = cancel_event or threading.Event()
@@ -226,7 +243,7 @@ class LocalAgent:
         submission = (lesson or {}).get("submission")
         independent = bool(lesson and (lesson["mode"] == "independent" or
                                        (assessment and not step["answer_viewed"])))
-        protect_history = bool(submission or independent or assessment)
+        protect_history = _protect_learning_sources(lesson)
         tools = list(TOOL_DEFINITIONS)
         if not self.teaching:
             guidance = {item["function"]["name"] for item in GUIDANCE_TOOL_DEFINITIONS}
@@ -242,9 +259,27 @@ class LocalAgent:
             tools.append(CHOICE_TOOL_DEFINITION)
         if self.choice_questions and not protect_history:
             tools.append(HISTORY_TOOL)
+        if self.search_more is not None and not protect_history:
+            tools.append(WEB_SEARCH_TOOL)
         return tools, protect_history
 
     def _execute_tool(self, name, arguments, call_ref):
+        if name == "web_search":
+            focus = arguments.get("focus")
+            if self.search_more is None:
+                raise ValueError("本轮无法继续联网搜索。")
+            if set(arguments) != {"focus"} or not isinstance(focus, str) or not 1 <= len(focus.strip()) <= 300:
+                raise ValueError("请用 1 至 300 字描述需要补查的公开问题。")
+            try:
+                result = self.search_more(focus.strip())
+            except InterruptedError:
+                return json.dumps({"ok": False, "cancelled": True}, ensure_ascii=False)
+            if result.get("remaining") == 0:
+                self.search_more = None
+            # Source excerpts already live on the originating user turn, with stable citation numbers.
+            receipt = {key: value for key, value in result.items() if key != "sources"}
+            receipt["source_count"] = len(result.get("sources", []))
+            return json.dumps(receipt, ensure_ascii=False)
         if name == "update_task_plan":
             source = next((f"m:{index}" for index in reversed(range(len(self.messages)))
                            if self.messages[index].get("role") == "user"), None)
@@ -346,7 +381,7 @@ class LocalAgent:
                     review_reminders += 1
                     if review_reminders < 2:
                         continue
-                    text = "你的作答已保留，但导师未完成审阅记录，当前步骤尚未推进。请点击‘重新审阅’；也可补充说明，或明确选择跳过（不计掌握）。"
+                    text = "你的作答已保存，仍待审阅。点击“请导师审阅这次尝试”即可重试。"
                     self.emit("assistant", text, None)
                     self.messages.append({"role": "assistant", "content": text})
                     return text
@@ -466,9 +501,9 @@ class LocalAgent:
                 if lesson["can_continue"]:
                     state_text = "本次尝试已审阅通过。输入‘继续’或点击‘继续下一步’推进。"
                 elif lesson["can_retry"]:
-                    state_text = "本次尝试尚未通过检验。请点击‘重新练习并检验’，完成新的独立练习和迁移题；原有记录会保留。"
+                    state_text = "本次检验尚未通过。点击“重新练习并检验”开始新的独立练习和迁移题。"
                 else:
-                    state_text = "本次尝试还需要补充，目前仍在当前步骤。请根据反馈补充后提交；也可选择跳过（不计掌握）。"
+                    state_text = "请根据反馈补充后提交，也可以跳过本步。"
                 text = f"第 {lesson['current'] + 1} 步：{state_text}\n\n{feedback}".strip()
                 self.emit("assistant", text, None)
                 self.messages.append({"role": "assistant", "content": text})
@@ -634,13 +669,15 @@ class AgentSession:
                 self.lesson.restore(lesson)
             raise
 
-    def send(self, message: object, *, intent: str = "chat", artifacts=None, attachments=None,
+    def send(self, message: object, *, intent: str = "chat", artifacts=None, attachments=None, web_search=False,
              prediction=None, confidence=None, observed_result=None,
              choice_question: str | None = None, lesson_action: str | None = None) -> None:
         if not isinstance(message, str) or not message.strip():
             raise ValueError("消息不能为空。")
         if len(message) > 20_000:
             raise ValueError("单条消息最多 20,000 个字符。")
+        if type(web_search) is not bool:
+            raise ValueError("联网搜索开关必须为布尔值。")
         with self.lock:
             if self.worker is not None and self.worker.is_alive():
                 raise RuntimeError("Agent 仍在运行，请等待完成或先取消。")
@@ -653,6 +690,10 @@ class AgentSession:
             navigating = (self.agent_mode == "teach" and intent == "chat" and not attachments and choice_question is None
                           and lesson.get("current_step") and navigation in
                           {"继续", "下一步", "继续下一步", "开始下一步", "进入下一步", "继续吧", "下一步吧", "好，继续", "好的，继续", "好继续", "好的继续", "next", "continue"})
+            if navigating:
+                web_search = False
+            if web_search and self.agent_mode == "teach" and _protect_learning_sources(lesson):
+                raise ValueError("独立练习、迁移练习及作答审阅期间不能联网搜索。")
             continue_requested = bool(navigating and lesson["pending_review"])
             advance = navigating and lesson["can_continue"]
             with self._input_checkpoint_locked(changes_lesson=lesson_action is not None or intent == "attempt" or advance):
@@ -662,7 +703,7 @@ class AgentSession:
                 if advance:
                     self.lesson.action("next")
                 elif navigating and not continue_requested:
-                    feedback = f"当前仍是第 {lesson['current'] + 1} 步，尚未审阅通过。请补充你的尝试后点击‘提交我的尝试’，或明确选择‘跳过（不计掌握）’。"
+                    feedback = f"第 {lesson['current'] + 1} 步待完成。请提交你的尝试，或跳过本步。"
                     self._append_locked("user", text)
                     self.messages.extend([{"role": "user", "content": text}, {"role": "assistant", "content": feedback}])
                     self._append_locked("assistant", feedback)
@@ -674,6 +715,8 @@ class AgentSession:
                                        observed_result=observed_result)
                 # Keep short choices intelligible even if the question leaves the context window.
                 model_text = f"我对问题「{choice_question}」的回答：\n{text}" if choice_question is not None else text
+                if lesson_action is not None:
+                    model_text += f"\n[已执行教学操作 {lesson_action}]"
                 user_message = {"role": "user", "content": model_text}
                 display_text = text
                 if attachments:
@@ -689,7 +732,7 @@ class AgentSession:
             self.status = "running"
             self.worker = threading.Thread(
                 target=self._run,
-                args=(config, text, self.cancel_event, continue_requested),
+                args=(config, self.cancel_event, continue_requested, web_search),
                 name="more-than-done-agent",
                 daemon=True,
             )
@@ -733,13 +776,92 @@ class AgentSession:
             self.compacting = active
             self._changed_locked()
 
-    def _run(self, config: AgentConfig, message: str, cancel_event: threading.Event, continue_requested: bool = False) -> None:
+    def _search_for_turn(self, client, turn_index, cancel_event, *, focus=None):
+        # Freeze the planner's view at the authorized user turn, including during later tool calls.
+        history = self.messages[:turn_index + 1]
+        message = history[-1]
+        previous = message.get("web_search", {})
+        queries = list(previous.get("queries", []))
+        sources = {item["url"]: item for item in previous.get("sources", [])}
+        search_ref = f"m:{turn_index}"
+        def active():
+            if cancel_event.is_set():
+                raise InterruptedError("联网搜索已取消。")
+
+        active()
+        if len(queries) >= 3:
+            return {**previous, "remaining": 0}
+        self.emit("web_search", "正在结合对话整理搜索词…", {"search_ref": search_ref})
+        plan = plan_search(client, history, focus=focus, cancel_event=cancel_event)
+        clarification = plan.clarification
+        attempted = False
+        error = ""
+        try:
+            # Reserve a third lookup for a specific gap identified by the answering agent.
+            for _ in range(2 if focus is None else 1):
+                active()
+                query = plan.query
+                if not query or len(queries) >= 3 or query.casefold() in {q.casefold() for q in queries}:
+                    break
+                label = "正在联网搜索…" if not queries else "正在补充搜索…"
+                queries.append(query)
+                attempted = True
+                self.emit("web_search", label, {"query": query, "search_ref": search_ref})
+                batch = search_provider.search_web(query, cancel_event=cancel_event)
+                active()
+                plan = plan_search(client, history, prior_query=query, sources=batch, focus=focus,
+                                   cancel_event=cancel_event)
+                for index in plan.keep:
+                    source = batch[index]
+                    sources.setdefault(source["url"], source)
+        except search_provider.WebSearchError as exc:
+            error = str(exc)
+
+        retained = list(sources.values())
+        if error:
+            status = "partial" if retained else "error"
+            text = f"联网搜索失败。{error}"
+        elif clarification:
+            status, text = "clarify", "需要明确检索对象。"
+        elif not attempted:
+            status, text = previous.get("status", "skipped"), "沿用当前对话资料。"
+        elif retained:
+            status, text = "ok", f"已保留 {len(retained)} 条相关来源。"
+        else:
+            status, text = "empty", "未找到相关来源。"
+        record = {"status": status, "queries": queries, "sources": retained,
+                  "searched_at": datetime.now().astimezone().isoformat(timespec="minutes")}
+        with self.lock:
+            active()
+            message["web_search"] = record
+            if retained and not previous.get("sources") and self.lesson.current:
+                if self.agent_mode == "do":
+                    self.lesson.record_agent_execution(preserve_mode=True, affect_submission=False)
+                else:
+                    self.lesson.help("hint")
+            self._append_locked("web_search", text, {"sources": retained, "search_ref": search_ref})
+            if clarification and focus is None:
+                self.messages.append({"role": "assistant", "content": clarification})
+                self._append_locked("assistant", clarification)
+        self.checkpoint()
+        return {**record, "remaining": 3 - len(queries), "clarification": clarification}
+
+    def _run(self, config: AgentConfig, cancel_event: threading.Event,
+             continue_requested: bool = False, web_search: bool = False) -> None:
         try:
             client = self.client_factory(config.to_settings())
             with self.lock:
                 self._client = client
             if cancel_event.is_set():
                 return
+            search_more = None
+            if web_search:
+                turn_index = len(self.messages) - 1
+                def search_more(focus):
+                    return self._search_for_turn(client, turn_index, cancel_event, focus=focus)
+                result = self._search_for_turn(client, turn_index, cancel_event)
+                if result["clarification"] or cancel_event.is_set():
+                    return
             runtime = ToolRuntime(config, approval=self._approval, notebook=self.lesson, cancel_event=cancel_event)
             agent = LocalAgent(
                 config,
@@ -755,6 +877,7 @@ class AgentSession:
                 task=self.task,
                 context_checkpoints=self.context_checkpoints,
                 on_compacting=self.set_compacting,
+                search_more=search_more,
             )
             agent.run()
             if self.agent_mode == "teach" and self.lesson.public()["pending_review"]:
@@ -762,6 +885,8 @@ class AgentSession:
             with self.lock:
                 self.pending = None
                 self._approval_event = None
+        except InterruptedError:
+            self.emit("system", "本次执行已取消。")
         except (LLMClientError, AgentConfigError, OperationCheckpointError) as exc:
             self.emit("error", str(exc), None)
             with self.lock:
@@ -981,13 +1106,13 @@ class AgentSession:
             if not self.load_config().key_configured:
                 raise ValueError("请先保存 API Key。")
             prompts = {
-                "hint": "我需要当前小步的提示。界面已记录提示等级，请只给对应等级的帮助。",
-                "explain": "请解释当前小步所需的概念，界面已记录帮助，不要直接给完整答案。",
-                "demonstrate": "请演示当前小步，并解释操作原因。界面已记录我看过演示。",
-                "independent": "这一步让我独立尝试。只重述任务和提交方式，不提供提示或答案。",
-                "next": "我确认继续。请引导记录中的下一个小步骤；若计划完成，请基于已有证据回顾。",
-                "skip": "我明确跳过了上一小步。请引导下一步，不把跳过算作掌握。",
-                "retry": "我想重新练习并检验。请用 plan_learning 追加一道新的独立练习和一道新的迁移题；保留失败与帮助记录，使用新任务，系统会导航到新练习。",
+                "hint": "给我一点提示。",
+                "explain": "请解释这一步用到的概念。",
+                "demonstrate": "请演示这一步，并解释为什么这样做。",
+                "independent": "这一步我想自己试，请告诉我任务和提交方式。",
+                "next": "请带我学下一步。学完后帮我回顾。",
+                "skip": "跳过本步。",
+                "retry": "我想用新题再练一次。",
             }
             if not isinstance(action, str) or action not in prompts:
                 raise ValueError("未知教学操作。")

@@ -566,7 +566,8 @@ class MoreThanDoneRequestHandler(BaseHTTPRequestHandler):
                 elif self.path == "/api/workspace/chat":
                     state = self.server.workspace.send(payload.get("message"), conversation_id=payload.get("conversation_id") or "",
                                                        mode_revision=payload.get("mode_revision"),
-                                                       attachments=payload.get("attachments"))
+                                                       attachments=payload.get("attachments"),
+                                                       web_search=payload.get("web_search", False))
                 elif self.path == "/api/workspace/chat/choice":
                     if ("option_index" in payload) == ("other" in payload):
                         raise ValueError("请选择一个选项，或填写‘其他’。")

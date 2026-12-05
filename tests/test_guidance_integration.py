@@ -54,6 +54,9 @@ def test_teaching_is_used_by_the_same_workspace_and_persisted_without_polling(tm
     assert workspace.snapshot()["lesson"]["current"] == 0
     workspace.teaching_action("hint")
     finish(workspace.session)
+    hint = [event["text"] for event in workspace.snapshot()["events"] if event["kind"] == "user"][-1]
+    assert hint == "给我一点提示。"
+    assert any(message.get("content") == hint + "\n[已执行教学操作 hint]" for message in workspace.session.messages)
     workspace.submit_attempt("这是一个学习项目，我会按 README 中的启动命令运行")
     finish(workspace.session)
     state = workspace.snapshot()

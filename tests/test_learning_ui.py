@@ -67,6 +67,64 @@ async function api(path, options) { sent.push({path, body: JSON.parse(options.bo
 ''')
 
 
+def test_web_search_accepts_long_questions_and_renders_grouped_safe_sources():
+    run_js(r'''
+const assert = require('node:assert/strict');
+function element(tag) { return {tag, children: [], append(...items) { this.children.push(...items); }}; }
+const document = {createElement: element};
+const els = {message: {value: ''}, webSearch: {checked: true}, messages: element('div')};
+const ui = {data: {active_conversation_id: 'A'}, attachmentDrafts: new Map([['A|teach', [{path: 'private.txt'}]]])};
+const errors = [], requests = [];
+function toast(message) { errors.push(message); }
+async function submitComposer(path, body) { requests.push(body); return false; }
+''' + functions("composerDraftKey", "sendMessage", "groupWebSearches", "appendWebSearch", "studyText") + r'''
+(async () => {
+  const submit = {preventDefault() {}};
+  await sendMessage(submit);
+  assert.match(errors.pop(), /输入/);
+  assert.equal(requests.length, 0);
+  els.message.value = '𠮷'.repeat(301);
+  await sendMessage(submit);
+  assert.deepEqual(requests.pop(), {message: els.message.value, web_search: true, attachments: [{path: 'private.txt'}]});
+  ui.attachmentDrafts.clear();
+  await sendMessage(submit);
+  assert.deepEqual(requests.pop(), {message: els.message.value, web_search: true});
+  els.webSearch.disabled = true;
+  await sendMessage(submit);
+  assert.deepEqual(requests.pop(), {message: els.message.value});
+  const title = '<img src=x onerror=alert(1)>';
+  const results = {kind: 'web_search', search_ref: 'm:3', text: '来源', query: 'announcement', sources: [
+    {url: 'javascript:alert(1)'}, {url: '/local-page'}, {url: 'https://name@wrong.example/'},
+    {url: 'file:///private'}, {url: 'https://news.example/article', title, date: '2026-12-03'},
+    {url: 'https://undated.example/article', title: 'Undated'}
+  ]};
+  const groups = groupWebSearches([
+    {kind: 'web_search', query: 'legacy'},
+    {kind: 'web_search', search_ref: 'm:3', query: 'release date', sources: results.sources.slice(0, 2)},
+    {kind: 'web_search', search_ref: 'm:3', query: 'announcement'},
+    {kind: 'web_search', search_ref: 'm:5', query: 'next topic'}, results
+  ]);
+  assert.equal(groups.size, 2);
+  const group = groups.get('m:3');
+  assert.equal(group.last, results);
+  appendWebSearch(results, group);
+  const [status, terms, list] = els.messages.children[0].children;
+  assert.equal(status.textContent, '来源');
+  assert.equal(terms.textContent, '搜索词：release date / announcement');
+  assert.equal(list.children.length, 2);
+  assert.equal(list.children[0].value, 5);
+  const [link, host] = list.children[0].children;
+  assert.equal(link.href, 'https://news.example/article');
+  assert.equal(link.textContent, title);
+  assert.equal(link.rel, 'noopener noreferrer');
+  assert.equal(host.textContent, 'news.example · 发布于 2026-12-03');
+  assert.equal(list.children[1].children[1].textContent, 'undated.example');
+  appendWebSearch({text: '旧版搜索结果', sources: [results.sources[5]]});
+  assert.equal(els.messages.children[1].children[1].children.length, 1);
+})().catch(error => {console.error(error); process.exitCode = 1;});
+''')
+
+
 def test_pre_action_prediction_is_recorded_separately_and_not_overwritten_on_submission():
     run_js(r'''
 const assert = require('node:assert/strict');

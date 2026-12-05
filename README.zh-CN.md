@@ -2,11 +2,11 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-**0.2.4 版 · Windows 桌面学习工作台**
+**0.2.5 版 · Windows 桌面学习工作台**
 
 More Than Done 是一款教育 AI Agent，帮助你理解任务、亲手尝试、获得反馈，并逐步独立完成。它把本地项目、流式聊天和由程序记录进度的学习计划放在同一个工作台中。
 
-[0.2.4 发行说明](RELEASE_NOTES_0.2.4.zh-CN.md) · [版本变更记录](CHANGELOG.zh-CN.md)
+[0.2.5 发行说明](RELEASE_NOTES_0.2.5.zh-CN.md) · [版本变更记录](CHANGELOG.zh-CN.md)
 
 ## 功能
 
@@ -38,6 +38,12 @@ More Than Done 是一款教育 AI Agent，帮助你理解任务、亲手尝试�
 ## 回答对话选项
 
 导师需要确认目标、经验或偏好时，可能会给出一组选项。选中一项后点击“提交答案”，或选“其他”展开输入框，写出自己的答案。也可以直接在聊天输入框回复。要保存学习作答记录，请使用“提交我的尝试”。
+
+## 联网搜索
+
+在工作台勾选「联网搜索」后，助手会结合当前对话生成关键词。例如，谈过某个游戏的 2026 年赛季后追问「最近呢」，搜索会带上游戏和赛季信息。助手可在回答前补查，回复旁会列出实际查询和来源。
+
+搜索由 Exa 提供，使用时无需另配搜索密钥。切换对话、模式或刷新后需重新开启。独立练习、迁移练习和作答审阅期间暂停搜索。
 
 ## 从源码运行
 
@@ -92,7 +98,7 @@ Node.js 只用于 JavaScript 语法检查。原生布局验收依赖 Edge WebVie
 构建 Windows EXE 并整理便携发行包：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build_desktop.ps1 -OutputDirectory .\dist\MoreThanDone-0.2.4-windows-x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_desktop.ps1 -OutputDirectory .\dist\MoreThanDone-0.2.5-windows-x64
 .\.venv\Scripts\python.exe -m scripts.package_release
 ```
 

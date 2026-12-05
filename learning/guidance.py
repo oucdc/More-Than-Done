@@ -349,7 +349,7 @@ class GuidanceNotebook:
         self.state["submission"] = None
         self.state["last_feedback"] = record
         step["status"] = "reviewed" if can_continue else "needs_revision"
-        return {"ok": True, "feedback": record, "can_continue": can_continue, "note": "正确性与推理由导师模型审阅；帮助程度和掌握资格由 Python 规则记录。"}
+        return {"ok": True, "feedback": record, "can_continue": can_continue}
 
     @synchronized
     def action(self, action):
@@ -367,7 +367,7 @@ class GuidanceNotebook:
             if action == "next" and self.state["submission"] is not None:
                 raise ValueError("当前作答尚未审阅，请先完成审阅。")
             if action == "next" and step["kind"] != "explain" and step["status"] != "reviewed":
-                raise ValueError("请先提交自己的尝试并完成审阅；也可明确跳过，但不会记为掌握。")
+                raise ValueError("请先提交尝试并完成审阅，或跳过本步。")
             step["status"] = "skipped" if action == "skip" else ("discussed" if step["kind"] == "explain" else "completed")
             self.state["current"] += 1
             self.state["submission"] = None

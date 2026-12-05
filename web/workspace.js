@@ -73,6 +73,7 @@ const els = {
   reject: $("#reject"),
   chatForm: $("#chat-form"),
   message: $("#message"),
+  webSearch: $("#web-search"),
   addAttachment: $("#add-attachment"), attachmentInput: $("#attachment-input"),
   attachmentChips: $("#attachment-chips"), attachmentPicker: $("#attachment-picker"),
   attachmentStatus: $("#attachment-status"), attachmentResults: $("#attachment-results"),
@@ -86,7 +87,6 @@ const els = {
   settingsBaseUrl: $("#settings-base-url"),
   settingsWorkspace: $("#settings-workspace"),
   settingClearKey: $("#setting-clear-key"),
-  settingsNote: $("#settings-note"),
   saveSettings: $("#save-settings"),
   projectDialog: $("#project-dialog"),
   projectForm: $("#project-form"),
@@ -117,7 +117,6 @@ const els = {
   retryLearning: $("#retry-learning"),
   learningFeedback: $("#learning-feedback"),
   lessonSummary: $("#lesson-summary"),
-  composerNote: $("#composer-note"),
   attemptEvidence: $("#attempt-evidence"), evidencePaths: $("#evidence-paths"),
   attemptPrediction: $("#attempt-prediction"), attemptConfidence: $("#attempt-confidence"),
   recordPrediction: $("#record-prediction"), predictionStatus: $("#prediction-status"),
@@ -316,7 +315,6 @@ function resizeComposer() {
 function setConnection(status, text) {
   els.connectionStatus.className = `connection-status ${status}`;
   els.connectionStatus.textContent = text;
-  els.connectionStatus.title = status === "online" ? "与本机工作台的实时连接正常" : "连接状态与导师任务状态分别显示；恢复连接不会重新执行命令。";
 }
 
 function updateScrollPosition(follow = false) {
@@ -336,7 +334,7 @@ function renderEnvironment(environment = {}) {
   if (!ui.data?.active_project) {
     els.environmentShell.textContent = "选择项目后显示";
     els.environmentPython.textContent = "选择项目后检测";
-    els.environmentNote.textContent = "当前未选择工作区；创建或恢复项目后，将显示该项目的命令运行环境。";
+    els.environmentNote.textContent = "";
     return;
   }
   environment ||= {};
@@ -344,8 +342,8 @@ function renderEnvironment(environment = {}) {
   els.environmentPython.textContent = environment.python || "未检测到可用 Python";
   const source = ({workspace: "项目虚拟环境", active_environment: "当前环境", path: "系统命令路径", registry: "系统安装记录", known_installation: "常见安装位置", application_runtime: "应用运行环境"})[environment.python_source] || "本机环境";
   els.environmentNote.textContent = environment.python
-    ? `检测位置：${source}。新建虚拟环境后，下次执行时会重新检查。`
-    : "可在工作区创建 .venv，或安装 Python 后重新启动应用。未检测到不代表电脑上完全没有安装。";
+    ? `检测位置：${source}`
+    : "可在工作区创建 .venv，或安装 Python 后重新启动应用。";
 }
 
 /* ---------- state application ---------- */
@@ -361,6 +359,7 @@ function applyState(data) {
   if (ui.data?.state_epoch && ui.data.state_epoch !== data.state_epoch) ui.retiredEpochs.add(ui.data.state_epoch);
   const previousDraft = composerDraftKey();
   const nextDraft = composerDraftKey(data);
+  if (previousDraft !== nextDraft || ui.data?.state_epoch !== data.state_epoch) els.webSearch.checked = false;
   if (previousDraft !== nextDraft) {
     if (previousDraft) ui.drafts.set(previousDraft, els.message.value);
     els.message.value = ui.drafts.get(nextDraft) || "";
@@ -393,7 +392,7 @@ function applyState(data) {
   els.createFirstProject.disabled = busy;
   for (const button of document.querySelectorAll(".welcome-chips button")) button.disabled = busy || !hasProject;
   renderApproval(data.pending);
-  renderStatus(data, busy);
+  renderStatus(data);
   renderConfigState(config);
   renderLesson(data.lesson, busy);
   renderMode(data, busy);
@@ -552,6 +551,11 @@ function renderTopbar(data, config, busy) {
   els.reasoningSelect.disabled = busy;
   els.send.disabled = busy || ui.pendingSend || ui.switchingMode || !hasProject;
   els.addAttachment.disabled = els.send.disabled || !data.active_conversation_id;
+  const lesson = data.lesson || {};
+  const protectedStep = data.agent_mode !== "do" && (lesson.pending_review || lesson.mode === "independent"
+    || ["independent", "transfer"].includes(lesson.current_step?.kind));
+  els.webSearch.disabled = els.addAttachment.disabled || Boolean(protectedStep);
+  els.webSearch.parentElement.title = protectedStep ? "独立练习和作答审阅期间暂停联网搜索" : "";
   if (els.addAttachment.disabled && ui.mention) closeAttachmentPicker();
   els.message.disabled = !hasProject;
   els.cancel.disabled = !busy;
@@ -569,9 +573,8 @@ function renderTopbar(data, config, busy) {
     option.setAttribute("aria-checked", String(option.dataset.permissionMode === config.permission_mode));
     option.disabled = busy;
   }
-  els.permissionMenuNote.textContent = config.permission_mode === "custom"
-    ? `当前为旧版${label}配置；选择一种模式后生效。`
-    : "命令按当前 Windows 用户权限运行。凭据文件仍受文件工具保护。";
+  els.permissionMenuNote.hidden = config.permission_mode !== "custom";
+  els.permissionMenuNote.textContent = els.permissionMenuNote.hidden ? "" : `当前配置：${label}`;
 
 }
 
@@ -592,7 +595,7 @@ function renderConfigState(config) {
   }
 }
 
-function renderStatus(data, busy) {
+function renderStatus(data) {
   const status = data.status || "idle";
   const doing = data.agent_mode === "do";
   els.runStatus.textContent = !data.active_project ? "等待创建项目" : data.compacting ? "正在整理上下文" : doing && status === "running" ? "正在处理任务" : STATUS_LABELS[status] || status;
@@ -601,9 +604,6 @@ function renderStatus(data, busy) {
   els.message.placeholder = !data.active_project ? "请先创建或恢复项目，再开始对话。" : data.status === "waiting_approval"
     ? "请先处理上方的批准请求。"
     : doing ? "描述你希望完成的事。输入 @ 添加工作区文件…" : "写下你的思路或问题。输入 @ 添加工作区文件…";
-  els.composerNote.textContent = !data.active_project ? "" : busy
-    ? data.compacting ? "正在整理上下文，你可以停止本轮处理。" : "回应期间可以先写下一条消息。"
-    : !doing && data.lesson?.pending_review ? "你的尝试等待审阅。你可以提问或请导师继续检查。" : "";
 }
 
 function renderMode(data, busy) {
@@ -612,19 +612,19 @@ function renderMode(data, busy) {
   for (const [button, selected] of [[els.modeTeach, !doing], [els.modeDo, doing]]) {
     button.setAttribute("aria-pressed", String(selected));
     button.disabled = busy || ui.pendingSend || ui.switchingMode || !data.active_conversation_id;
-    button.title = busy ? "先停止本轮处理或等待完成，再切换模式" : "模式只影响当前对话，操作权限保持不变";
+    button.title = busy ? "先停止本轮处理或等待完成，再切换模式" : "";
   }
   els.teachingNavigation.hidden = doing;
   els.taskNavigation.hidden = !doing;
   els.toggleLesson.textContent = doing ? "任务进度" : "学习导航";
   els.welcomeTitle.textContent = doing ? "这次要完成什么？" : "今天想学会什么？";
-  els.welcomeDescription.textContent = doing ? "告诉我需要交付什么。我会按当前权限处理并检查结果。" : "说说你的目标。我会拆成几个步骤，陪你动手练习。";
+  els.welcomeDescription.textContent = doing ? "告诉我你需要的结果和要求。" : "说说你的目标。我会拆成几个步骤，陪你动手练习。";
   els.teachWelcomeChips.hidden = doing;
   els.doWelcomeChips.hidden = !doing;
   els.send.firstChild.textContent = doing ? "发送 " : "提问 ";
   els.message.setAttribute("aria-label", doing ? "任务目标、要求或补充说明" : "学习目标、问题或你的尝试");
   els.retainedLearning.hidden = !(data.lesson?.steps?.length || data.lesson?.attempts?.length);
-  els.retainedLearningNote.textContent = `已保留 ${data.lesson?.attempts?.length || 0} 次学习尝试。切回“带我学会”可继续；任务产物不会自动记为独立掌握。`;
+  els.retainedLearningNote.textContent = `共 ${data.lesson?.attempts?.length || 0} 次学习尝试，切回“带我学会”可继续。`;
   renderTask(data.task || {});
 }
 
@@ -729,7 +729,7 @@ function renderLesson(lesson = {}, busy) {
     els.stepTitle.textContent = step.title;
     markdown(els.stepTask, step.task);
     els.stepCriteria.textContent = step.success_criteria;
-    els.assistanceNote.textContent = step.answer_viewed ? "本步已看过演示；后续完成会保留帮助记录。" : step.hint_level ? `本步已使用 L${step.hint_level} 提示；你可以继续尝试。` : "本步尚未使用提示或演示。";
+    els.assistanceNote.textContent = step.answer_viewed ? "本步已看过演示。" : step.hint_level ? `本步已使用 L${step.hint_level} 提示。` : "";
     els.nextStep.textContent = step.kind === "explain" ? "我理解了，继续" : "继续下一步";
   }
   for (const button of document.querySelectorAll("[data-learning-action]")) button.disabled = busy || !step;
@@ -741,10 +741,10 @@ function renderLesson(lesson = {}, busy) {
   els.reviewPendingAttempt.textContent = busy || ui.reviewingAttempt ? "正在审阅，请稍候…" : "请导师审阅这次尝试";
   els.stepTransitionNote.dataset.state = lesson.pending_review ? "pending" : lesson.can_continue ? "ready" : "waiting";
   els.stepTransitionNote.textContent = lesson.pending_review
-    ? "你的尝试已保存，尚未完成审阅。审阅通过后才能进入下一步；不用重复提交。"
-    : lesson.can_continue ? "本步可以继续。点击下方按钮，或在对话中输入“继续”，导航会同步推进。"
-      : lesson.can_retry ? "本次检验尚未通过。点击‘重新练习并检验’，完成新的独立练习和迁移题；原有记录会保留。"
-      : step?.status === "needs_revision" ? "本步仍需补充，请根据审阅反馈提交新的尝试。若要先往下学，可以明确跳过，本步不会记为掌握。"
+    ? "尝试已提交，等待审阅。"
+    : lesson.can_continue ? "也可以在对话中输入“继续”。"
+      : lesson.can_retry ? "本次检验尚未通过，可以重新练习。"
+      : step?.status === "needs_revision" ? "请根据审阅反馈补充本次尝试。"
         : "先提交本步的尝试并完成审阅，再继续下一步。";
   const feedback = lesson.last_feedback;
   els.learningFeedback.hidden = !feedback;
@@ -772,7 +772,7 @@ function renderLesson(lesson = {}, busy) {
   }
   els.lessonSummary.textContent = lesson.mastery_verified
     ? "本轮独立练习与迁移检验满足掌握规则。"
-    : `已记录 ${lesson.attempts?.length || 0} 次尝试 · ${lesson.independent_successes || 0} 次无帮助独立通过。正确性与推理由导师审阅。`;
+    : `已记录 ${lesson.attempts?.length || 0} 次尝试 · ${lesson.independent_successes || 0} 次独立通过`;
   renderEvidenceCards(lesson.evidence_cards || []);
   if (els.portfolioDialog.open && ui.portfolio) renderPortfolio(ui.portfolio);
 }
@@ -829,6 +829,7 @@ function renderChat(data) {
   els.messages.replaceChildren();
   els.welcome.hidden = !data.active_project || events.some((event) => ["user", "assistant", "choice_question"].includes(event.kind));
 
+  const searchGroups = groupWebSearches(events);
   for (const event of events) {
     if (!event || !event.kind) continue;
     if (event.kind === "user") appendMessage("user", event.text, "你");
@@ -838,6 +839,10 @@ function renderChat(data) {
       node.classList.toggle("streaming", Boolean(event.streaming));
     }
     else if (event.kind === "choice_question") appendChoiceQuestion(event, data);
+    else if (event.kind === "web_search") {
+      const group = searchGroups.get(event.search_ref);
+      if (!group || group.last === event) appendWebSearch(event, group);
+    }
     else if (event.kind === "system") appendMessage("system", event.text);
     else if (event.kind === "error") appendMessage("error", event.text, "错误");
     else if (event.kind === "tool_start") appendToolStart(event);
@@ -959,6 +964,44 @@ function appendMessage(kind, text, label) {
   node.append(body);
   els.messages.append(node);
   return node;
+}
+
+function groupWebSearches(events) {
+  const groups = new Map();
+  for (const event of events) {
+    if (event.kind !== "web_search" || !event.search_ref) continue;
+    const group = groups.get(event.search_ref) || {queries: new Set(), sources: []};
+    group.last = event;
+    if (event.query) group.queries.add(event.query);
+    if (event.sources?.length) group.sources = event.sources;
+    groups.set(event.search_ref, group);
+  }
+  return groups;
+}
+
+function appendWebSearch(event, group) {
+  const card = studyText("div", "", "web-search-result");
+  card.append(studyText("p", event.text));
+  const queries = group ? [...group.queries] : event.query ? [event.query] : [];
+  if (queries.length) card.append(studyText("p", `搜索词：${queries.join(" / ")}`, "web-search-queries"));
+  const list = document.createElement("ol");
+  const sources = group?.sources || event.sources;
+  for (const [index, source] of (Array.isArray(sources) ? sources : []).entries()) {
+    let url;
+    try { url = new URL(source?.url); } catch { continue; }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) continue;
+    const row = document.createElement("li");
+    row.value = index + 1;
+    const link = studyText("a", source.title || url.hostname);
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const sourceInfo = source.date ? `${url.hostname} · 发布于 ${source.date}` : url.hostname;
+    row.append(link, studyText("small", sourceInfo));
+    list.append(row);
+  }
+  if (list.children.length) card.append(list);
+  els.messages.append(card);
 }
 
 function toolLabel(name) {
@@ -1798,12 +1841,17 @@ async function sendMessage(event) {
   const text = els.message.value.trim();
   const draftKey = composerDraftKey();
   const attachments = ui.attachmentDrafts.get(draftKey);
-  if (!attachments?.length) {
-    if (text) await submitComposer("/api/workspace/chat", {message: text});
+  const search = els.webSearch.checked && !els.webSearch.disabled;
+  if (search && !text) {
+    toast("请输入本轮要讨论的问题。", true);
     return;
   }
-  const sent = await submitComposer("/api/workspace/chat", {message: text || "请概述这些附件的内容。", attachments});
-  if (sent) {
+  if (!text && !attachments?.length) return;
+  const payload = {message: text || "请概述这些附件的内容。"};
+  if (search) payload.web_search = true;
+  if (attachments?.length) payload.attachments = attachments;
+  const sent = await submitComposer("/api/workspace/chat", payload);
+  if (sent && attachments?.length) {
     const remaining = (ui.attachmentDrafts.get(draftKey) || []).filter(file => !attachments.includes(file));
     if (remaining.length) ui.attachmentDrafts.set(draftKey, remaining);
     else ui.attachmentDrafts.delete(draftKey);
@@ -1820,6 +1868,7 @@ async function submitComposer(path, payload, {preserveDraft = false} = {}) {
   ui.pendingSend = true;
   els.send.disabled = true;
   els.addAttachment.disabled = true;
+  els.webSearch.disabled = true;
   if (ui.mention) closeAttachmentPicker();
   els.submitAttempt.disabled = true;
   if (ui.data?.active_question_id != null) updateChoiceControls(ui.data);
@@ -1923,9 +1972,6 @@ function openSettings() {
   els.settingsWorkspace.textContent = data.active_project?.workspace || "未选择";
   els.settingClearKey.checked = false;
   els.settingsPermissionSummary.textContent = `操作权限：${permissionLabel(config)}。在输入框下方的权限菜单中切换。`;
-  els.settingsNote.textContent = config.api_key_configured
-    ? "Key 已保存在本机；留空会保留现有 Key。"
-    : "Key 只保存在本机 data/agent_config.json，不会提交 Git。";
   els.settingsDialog.showModal();
 }
 

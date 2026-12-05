@@ -2,11 +2,11 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-**Version 0.2.4 · Windows desktop learning workspace**
+**Version 0.2.5 · Windows desktop learning workspace**
 
 More Than Done is an educational AI agent that helps you understand a task, try it yourself, receive feedback, and build the ability to work independently. It combines a local project workspace, streaming chat, and a learning plan whose progress is recorded by the application.
 
-[0.2.4 release notes](RELEASE_NOTES_0.2.4.zh-CN.md) · [Version history](CHANGELOG.zh-CN.md) (Chinese)
+[0.2.5 release notes](RELEASE_NOTES_0.2.5.zh-CN.md) · [Version history](CHANGELOG.zh-CN.md) (Chinese)
 
 ## Features
 
@@ -38,6 +38,12 @@ Archived projects and conversations stay in `data/conversations.json` beside the
 ## Answer choice questions
 
 When the tutor asks a question with choices, pick one and click **提交答案** (Submit answer). Choose **其他** (Other) to open a text box for your own answer. You can also reply in the regular chat box. Use **提交我的尝试** to record a learning attempt.
+
+## Web search
+
+Enable Web Search in the workspace to let the assistant build queries from the current conversation. Follow-up questions carry forward the topic and relevant details. The assistant can run additional searches during the turn, and the workspace shows the queries and sources.
+
+Search uses Exa and requires no separate search key. Turn it on again after switching conversations or modes or refreshing the page. Search is paused during independent practice, transfer exercises, and attempt review.
 
 ## Run from source
 
@@ -92,7 +98,7 @@ Node.js is only needed for the JavaScript syntax check. Native layout checks use
 Build the Windows executable and assemble a portable release package:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build_desktop.ps1 -OutputDirectory .\dist\MoreThanDone-0.2.4-windows-x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_desktop.ps1 -OutputDirectory .\dist\MoreThanDone-0.2.5-windows-x64
 .\.venv\Scripts\python.exe -m scripts.package_release
 ```
 
