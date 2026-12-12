@@ -2,11 +2,11 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-**Version 0.2.5 · Windows desktop learning workspace**
+**Version 0.2.6 · Windows desktop learning workspace**
 
 More Than Done is an educational AI agent that helps you understand a task, try it yourself, receive feedback, and build the ability to work independently. It combines a local project workspace, streaming chat, and a learning plan whose progress is recorded by the application.
 
-[0.2.5 release notes](RELEASE_NOTES_0.2.5.zh-CN.md) · [Version history](CHANGELOG.zh-CN.md) (Chinese)
+[0.2.6 release notes](RELEASE_NOTES_0.2.6.zh-CN.md) · [Version history](CHANGELOG.zh-CN.md) (Chinese)
 
 ## Features
 
@@ -26,6 +26,10 @@ More Than Done is an educational AI agent that helps you understand a task, try 
 2. Open `MoreThanDone.exe`. The app detects Microsoft Edge WebView2 before opening. If missing, it asks to install it, downloads the official Microsoft bootstrapper, verifies its Microsoft digital signature, shows setup progress, and opens the workspace after successful installation. Existing installations start directly. The packaged app can open without a separate Python installation; executing Python tasks still requires an available Python interpreter.
 3. Open **设置与权限** to configure your API key, model, and service address. The code defaults to DeepSeek's API and the `deepseek-flash` model. A model must support tool calls to use workspace tools.
 4. Create a project and choose its workspace folder. A new installation starts with no projects.
+
+In **设置与权限**, choose **测试连接** to test the current model and unsaved settings with a short, fixed request. This can incur a small charge. Enter a fresh key when testing a changed Base URL. The desktop app checks GitHub for stable releases once a day at startup. You can check manually, skip a release or disable automatic checks. Preferences are stored in `data/updates.json`. Downloads and installation are manual.
+
+Text drafts autosave locally after about a second of inactivity for each conversation and mode. Wait for the save indicator before closing. File selections must be made again after restart. Use `@` to choose workspace files for chat or a confirmed learning submission. Files selected with the local picker are for chat only.
 
 To upgrade, close every running copy before replacing the executable. Keep the existing `data` folder beside the new executable to retain settings and conversations. Do not include that folder when sharing the app with another person.
 
@@ -98,7 +102,7 @@ Node.js is only needed for the JavaScript syntax check. Native layout checks use
 Build the Windows executable and assemble a portable release package:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build_desktop.ps1 -OutputDirectory .\dist\MoreThanDone-0.2.5-windows-x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_desktop.ps1 -OutputDirectory .\dist\MoreThanDone-0.2.6-windows-x64
 .\.venv\Scripts\python.exe -m scripts.package_release
 ```
 
@@ -107,7 +111,7 @@ The build script installs the desktop/build dependencies. The release directory 
 ## Data, privacy, and permissions
 
 - `data/agent_config.json` may contain the API key in **plain text**. `.env` may also contain credentials. Neither file is an encrypted credential store.
-- `data/conversations.json` contains project paths, chat messages, tool events, and learning records, including submitted attempt text. The CLI uses separate learning state and archives under `data`.
+- `data/conversations.json` contains project paths, chat messages, unsent text drafts, tool events, and learning records, including submitted attempt text. Drafts omit attachment contents and file selections. The CLI uses separate learning state and archives under `data`.
 - Prompts, conversation content, and tool results needed for a task are sent to the configured model provider. Local storage does not mean that all processing is offline.
 - The file tools protect credential files, and command environments remove common API-key variables. Command execution still runs with your operating-system user permissions; it is **not an OS sandbox**. Review operations before approving them and use full access only when you intend to allow it.
 - Runtime records, environment files, virtual environments, build output, and local verification artifacts do not belong in a public source archive. Review staged files before every push. See [SECURITY.md](SECURITY.md).

@@ -34,14 +34,16 @@ def test_only_attempt_submission_sends_artifacts_and_prediction():
     run_js(r'''
 const assert = require('node:assert/strict');
 const els = new Proxy({}, {get: (target, key) => target[key] ||= {value: '', disabled: false, focus() {}}});
-const ui = {data: {active_conversation_id: 'A', active_project: {}, status: 'idle'}, drafts: new Map(), attachmentDrafts: new Map()};
+const ui = {data: {active_conversation_id: 'A', active_project: {workspace: 'workspace'}, status: 'idle'}, drafts: new Map(), attachmentDrafts: new Map()};
+const window = {confirm(question) { assert.match(question, /README.md/); return true; }};
+function renderAttachments() {}
 const isBusy = () => false, resizeComposer = () => {}, updateScrollPosition = () => {};
 const applyState = value => { ui.data = value; };
 function toast(value) { throw Error(value); }
 const sent = [];
 async function api(path, options) { sent.push({path, body: JSON.parse(options.body)}); return ui.data; }
 ''' + functions("selectedEvidencePaths", "attemptEvidencePayload", "evidenceFormValues", "submitAttempt",
-                "composerDraftKey", "sendMessage", "submitComposer") + r'''
+                "composerDraftKey", "sendMessage", "clearSentAttachments", "submitComposer") + r'''
 (async () => {
   els.evidencePaths.value = ['src/main.py', 'notes.txt'].join('\n');
   els.attemptPrediction.value = 'I expect an empty result';
@@ -51,13 +53,13 @@ async function api(path, options) { sent.push({path, body: JSON.parse(options.bo
   await sendMessage({preventDefault() {}});
   assert.deepEqual(sent[0].body, {message: 'ordinary question', conversation_id: 'A', mode_revision: 0});
   assert.equal(els.attemptPrediction.value, 'I expect an empty result');
-  ui.attachmentDrafts.set('A|teach', [{path: 'chat-only.txt'}]);
+  ui.attachmentDrafts.set('A|teach', [{path: 'README.md'}, {path: 'notes.txt'}]);
   els.message.value = 'my explanation';
   await submitAttempt();
   assert.equal(sent[1].path, '/api/workspace/learning/attempt');
-  assert.deepEqual(sent[1].body, {answer: 'my explanation', paths: ['src/main.py', 'notes.txt'],
+  assert.deepEqual(sent[1].body, {answer: 'my explanation', paths: ['src/main.py', 'notes.txt', 'README.md'], expected_workspace: 'workspace',
     prediction: 'I expect an empty result', confidence: 0, observed_result: 'It returned two rows', conversation_id: 'A', mode_revision: 0});
-  assert.deepEqual(ui.attachmentDrafts.get('A|teach'), [{path: 'chat-only.txt'}]);
+  assert.equal(ui.attachmentDrafts.has('A|teach'), false);
   assert.equal(els.evidencePaths.value, '');
   els.evidencePaths.value = '../secret.txt';
   assert.throws(selectedEvidencePaths, /相对文件路径/);

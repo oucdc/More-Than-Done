@@ -879,7 +879,19 @@ button, select, input, textarea { transition: border-color .16s ease, background
 .tool-copy:hover { border-color: #9ebfa7; background: #eef6ef; }
 .tool-card details > .tool-copy { margin-top: 6px; }
 .environment-summary { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
-.environment-summary h3 { margin: 0 0 10px; font-size: .85rem; font-weight: 600; color: var(--ink); }
+.environment-summary summary { cursor: pointer; font-size: .85rem; font-weight: 600; color: var(--ink); }
+.environment-summary[open] summary { margin-bottom: 10px; }
+#settings-form { gap: 12px; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.settings-row .button { flex-shrink: 0; }
+.settings-row strong, #release-version { font-size: .9rem; }
+#desktop-updates { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
+#release-preview { padding: 12px; background: var(--accent-soft); border-radius: 12px; }
+#release-notes { white-space: pre-line; max-height: 10em; overflow: auto; margin: 8px 0 12px; color: var(--ink); }
+#update-badge { margin-left: auto; padding: 2px 7px; font-size: .75rem; color: var(--accent-deep); background: var(--accent-soft); border-radius: 12px; }
+.draft-status { color: var(--muted); font-size: .75rem; line-height: 1.6; }
+.dialog-note.success { color: var(--accent-deep); }
+.dialog-note.error, .draft-status.error { color: var(--danger); }
 .environment-summary dl { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; margin: 0; font-size: .8rem; line-height: 1.6; }
 .environment-summary dt { color: var(--muted); }
 .environment-summary dd { margin: 0; color: var(--ink); font-family: var(--mono); overflow-wrap: anywhere; }

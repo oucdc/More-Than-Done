@@ -54,6 +54,7 @@
           <button class="settings-button" id="open-settings" type="button">
             <svg class="ui-icon" aria-hidden="true"><use href="#i-settings"/></svg>
             <span>设置与权限</span>
+            <span id="update-badge" hidden>有新版本</span>
           </button>
           <div class="api-status" id="api-status">正在读取配置…</div>
         </div>
@@ -154,7 +155,8 @@
               </div>
             </div>
             <textarea id="message" rows="2" maxlength="20000" aria-label="学习目标、问题或你的尝试" aria-controls="attachment-picker" placeholder="你想学会什么？输入 @ 可添加工作区文件…"></textarea>
-            <div class="attachment-chips" id="attachment-chips" aria-label="待发送的聊天附件" hidden></div>
+            <div class="draft-status" id="draft-status" role="status"></div>
+            <div class="attachment-chips" id="attachment-chips" aria-label="待发送的附件" hidden></div>
             <input id="attachment-input" type="file" multiple hidden>
             <details class="attempt-evidence" id="attempt-evidence">
               <summary>作品与观察<span class="evidence-summary-note">随学习尝试提交</span></summary>
@@ -167,7 +169,7 @@
                 <div class="practice-actions"><button class="button ghost" id="record-prediction" type="button">先记录预测</button><span class="evidence-meta" id="prediction-status"></span></div>
                 <label class="field"><span>观察到的实际结果（可选）</span><textarea id="attempt-observed-result" rows="2" maxlength="2000" placeholder="真实输出、变化或与你的预测不同的地方"></textarea></label>
                 <div class="practice-actions"><button class="button ghost" id="create-practice-copy" type="button">用这些文件创建练习副本</button><button class="button ghost" id="view-practice-diff" type="button">查看副本差异</button></div>
-                <p class="muted-note">提交时保存所选文本文件的快照，导师会结合你的思路审阅。</p>
+                <p class="muted-note">也可以用 @ 选择工作区文件，提交时确认作品并保存快照。「添加文件」选择的本机附件仅用于聊天。</p>
               </div>
             </details>
             <div class="composer-bottom">
@@ -266,23 +268,43 @@
             <span>Base URL</span>
             <input id="settings-base-url" type="text" spellcheck="false">
           </label>
+          <div class="settings-row span-2">
+            <button class="button ghost" id="test-connection" type="button">测试连接</button>
+            <p class="dialog-note" id="connection-result" role="status">发送一条简短测试消息，可能产生少量费用。不会保存设置。</p>
+          </div>
           <label class="field span-2">
             <span>上下文预算（估算）</span>
             <input id="settings-context-window" type="number" min="8192" max="256000" step="1" value="96000">
           </label>
         </div>
 
+        <label class="clear-key-option"><input id="setting-clear-key" type="checkbox"> 清除已保存的 API Key</label>
+        <section id="desktop-updates" hidden aria-label="应用更新">
+          <div class="settings-row">
+            <strong id="current-version">应用更新</strong>
+            <button class="button ghost" type="button" id="check-updates">检查更新</button>
+          </div>
+          <label class="clear-key-option"><input id="auto-updates" type="checkbox"> 启动时自动检查更新（每天一次，立即生效）</label>
+          <p id="update-result" class="dialog-note" role="status"></p>
+          <div id="release-preview" hidden>
+            <strong id="release-version"></strong>
+            <p id="release-notes" class="dialog-note"></p>
+            <div class="dialog-actions">
+              <button type="button" class="button ghost" id="skip-release">跳过此版本</button>
+              <button type="button" class="button primary" id="open-release">前往 GitHub 下载</button>
+            </div>
+          </div>
+        </section>
         <div class="dialog-subhead">
           <span>当前工作区</span>
           <span class="muted" id="settings-workspace"></span>
         </div>
         <p class="settings-permission-summary" id="settings-permission-summary"></p>
-        <section class="environment-summary" aria-label="命令运行环境">
-          <h3>命令运行环境</h3>
+        <details class="environment-summary">
+          <summary>命令运行环境</summary>
           <dl><dt>命令行</dt><dd id="environment-shell">读取中…</dd><dt>Python</dt><dd id="environment-python">读取中…</dd></dl>
           <p id="environment-note"></p>
-        </section>
-        <label class="clear-key-option"><input id="setting-clear-key" type="checkbox"> 清除已保存的 API Key</label>
+        </details>
 
         <div class="dialog-actions">
           <button class="button ghost" value="cancel" type="submit">取消</button>

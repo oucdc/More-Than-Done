@@ -2,15 +2,17 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-**0.2.5 版 · Windows 桌面学习工作台**
+**0.2.6 版 · Windows 桌面学习工作台**
 
 More Than Done 是一款教育 AI Agent，帮助你理解任务、亲手尝试、获得反馈，并逐步独立完成。它把本地项目、流式聊天和由程序记录进度的学习计划放在同一个工作台中。
 
-[0.2.5 发行说明](RELEASE_NOTES_0.2.5.zh-CN.md) · [版本变更记录](CHANGELOG.zh-CN.md)
+[0.2.6 发行说明](RELEASE_NOTES_0.2.6.zh-CN.md) · [版本变更记录](CHANGELOG.zh-CN.md)
 
 ## 功能
 
 - 选择文件夹作为项目工作区，在项目下组织多段对话。
+- 输入 `@` 选择工作区文件，或用「添加文件」附上本机文本。提交学习尝试时可确认将 `@` 文件作为作品，本机附件仅用于聊天。
+- 输入暂停约一秒后自动保存文字草稿。按对话和模式恢复，发送成功后清除对应文字。关闭前请确认已显示保存提示，重启后需重新选择文件。
 - 对话支持重命名、置顶、归档恢复、移动和删除；项目也有右键管理菜单。删除项目会删除其中的对话记录，工作区文件会保留。
 - 模型流式回复，工具卡片显示退出码、超时、原因和命令输出。
 - 直接在对话里回答导师的选择问题，也可以选“其他”写出自己的答案。
@@ -26,6 +28,10 @@ More Than Done 是一款教育 AI Agent，帮助你理解任务、亲手尝试�
 2. 双击 `MoreThanDone.exe`。程序会自动检测 Microsoft Edge WebView2；缺少时询问是否安装，确认后联网下载、验证微软数字签名并显示安装进度，成功后继续打开软件。已有组件时直接启动。打开打包后的应用不需要另装 Python；执行 Python 学习任务仍需要可用的 Python 解释器。
 3. 在“设置与权限”中填写自己的 API Key、模型和服务地址。代码默认使用 DeepSeek API 和 `deepseek-flash` 模型；工作区工具需要模型支持工具调用。
 4. 创建项目并选择工作区文件夹。首次启动显示“暂无项目”。
+
+「设置与权限」中的「测试连接」会用当前模型和填写的配置发送一条固定短句，可能产生少量费用。测试不会保存设置。修改 Base URL 后请重新输入该服务的密钥再测试。
+
+桌面版默认每天首次启动后在后台向 GitHub 检查正式发行版。可在「设置与权限」中手动检查、查看更新摘要、跳过指定版本或关闭自动检查。更新偏好保存在 `data/updates.json`，应用不会自动下载安装。
 
 升级前请关闭所有正在运行的版本，再替换 EXE。把原来的 `data` 文件夹保留在新 EXE 同目录即可沿用设置和对话。向别人分享程序时不要带上自己的 `data` 文件夹。
 
@@ -98,7 +104,7 @@ Node.js 只用于 JavaScript 语法检查。原生布局验收依赖 Edge WebVie
 构建 Windows EXE 并整理便携发行包：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build_desktop.ps1 -OutputDirectory .\dist\MoreThanDone-0.2.5-windows-x64
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_desktop.ps1 -OutputDirectory .\dist\MoreThanDone-0.2.6-windows-x64
 .\.venv\Scripts\python.exe -m scripts.package_release
 ```
 
@@ -107,7 +113,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_desktop.ps1 -OutputD
 ## 数据、隐私与权限
 
 - `data/agent_config.json` 可能以**明文**保存 API Key，`.env` 也可能含凭据。两者都不是加密凭据保险箱。
-- `data/conversations.json` 包含项目路径、聊天消息、工具事件和学习记录，其中包括真实提交的作答文本。命令行模式另有保存在 `data` 下的学习状态和归档。
+- `data/conversations.json` 包含项目路径、聊天消息、未发送的文字草稿、工具事件和学习记录，其中包括真实提交的作答文本。草稿不会保存附件内容或文件选择路径。命令行模式另有保存在 `data` 下的学习状态和归档。
 - 模型所需的提示词、对话内容和工具结果会发送给你配置的模型服务商。保存在本机不代表所有处理都离线完成。
 - 文件工具会保护凭据文件，命令环境会剔除常见的 API Key 变量。但命令仍按当前操作系统用户权限运行，**不是操作系统沙箱**。批准前请查看操作内容，仅在确实需要时使用完全访问权限。
 - 运行数据、环境文件、虚拟环境、构建产物和本机验收资料不应进入公开源码包。每次推送前都应检查暂存文件，详见 [SECURITY.md](SECURITY.md)。

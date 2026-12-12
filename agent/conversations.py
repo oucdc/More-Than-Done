@@ -157,6 +157,9 @@ class ConversationStore:
             checkpoints = raw.get("context_checkpoints", {})
             if not isinstance(checkpoints, dict):
                 checkpoints = {}
+            drafts = raw.get("drafts", {})
+            if not isinstance(drafts, dict):
+                drafts = {}
             conversations.append({
                 "id": conversation_id,
                 "project_id": project_id,
@@ -171,6 +174,7 @@ class ConversationStore:
                 "lesson": lesson,
                 "agent_mode": mode,
                 "mode_revision": mode_revision,
+                "drafts": {key: drafts[key] for key in ("teach", "do") if isinstance(drafts.get(key), dict)},
                 "task": task,
                 "context_checkpoints": {key: checkpoints[key][-4:] for key in ("teach", "do")
                                         if isinstance(checkpoints.get(key), list)},

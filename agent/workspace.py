@@ -229,6 +229,7 @@ class WorkspaceManager:
             "active_conversation_id": conversation["id"] if conversation else None,
             "active_project": project,
             "active_conversation": active_summary,
+            "draft": conversation.get("drafts", {}).get(self.session.agent_mode, {}) if conversation else {},
             "environment": describe_environment(Path(project["workspace"])) if project and Path(project["workspace"]).is_dir() else {},
             "workspace_error": "工作区文件夹不存在，请在项目菜单中重新选择文件夹。" if project and not Path(project["workspace"]).is_dir() else None,
             "models": MODEL_OPTIONS,
@@ -240,6 +241,39 @@ class WorkspaceManager:
     def snapshot(self) -> dict[str, Any]:
         with self.lock:
             return self._state_locked()
+
+    def save_draft(self, payload: dict) -> dict:
+        """Save text only, independently of the active tab, mode and model history."""
+        mode, raw = payload.get("mode"), payload.get("draft")
+        if mode not in ("teach", "do") or not isinstance(raw, dict):
+            raise ValueError("草稿格式无效。")
+        draft = {}
+        limits = {"text": 20_000}
+        if mode == "teach":
+            limits.update(step_id=128, prediction=2000, confidence=12, observed_result=2000)
+        for key, limit in limits.items():
+            value = raw.get(key, "")
+            if not isinstance(value, str) or len(value) > limit or any(0xD800 <= ord(c) <= 0xDFFF for c in value):
+                raise ValueError("草稿内容超长或格式无效。")
+            if value:
+                draft[key] = value
+        if not any(k in draft for k in ("prediction", "confidence", "observed_result")):
+            draft.pop("step_id", None)
+        if raw.get("reselect_files") is True:
+            draft["reselect_files"] = True
+        with self.lock:
+            document = self.conversation_store.load()
+            # Delayed saves cannot recreate a deleted conversation or switch the active one.
+            item = next((c for c in document["conversations"] if c["id"] == payload.get("conversation_id")), None)
+            if item is not None:
+                drafts = item.setdefault("drafts", {})
+                if drafts.get(mode, {}) != draft:
+                    if draft:
+                        drafts[mode] = draft
+                    else:
+                        drafts.pop(mode, None)
+                    self.conversation_store.save(document)
+        return {"ok": True}
 
     def create_project(self, payload: object) -> dict[str, Any]:
         with self.lock:
@@ -563,15 +597,21 @@ class WorkspaceManager:
             config = self.session.load_config()
         return search_attachment_paths(config, query)
 
+    def _attachment_config_locked(self, expected_workspace):
+        config = self.session.load_config()
+        if expected_workspace is not None and expected_workspace != str(config.workspace):
+            raise RuntimeError("工作区已变更，请重新选择文件。")
+        return config
+
     def send(self, message: object, *, conversation_id: object = None, mode_revision=None,
-             attachments=None, web_search: bool = False) -> dict[str, Any]:
+             attachments=None, web_search: bool = False, expected_workspace=None) -> dict[str, Any]:
         with self.lock:
             self._require_project_locked()
             self._check_target_locked(conversation_id, mode_revision)
             captured = None
             if attachments is not None:
                 self._assert_idle_locked()
-                captured = capture_chat_attachments(self.session.load_config(), attachments)
+                captured = capture_chat_attachments(self._attachment_config_locked(expected_workspace), attachments)
             self.session.send(message, attachments=captured, web_search=web_search)
             return self._state_locked()
 
@@ -605,14 +645,14 @@ class WorkspaceManager:
             self.session.teaching_action(action)
             return self._state_locked()
 
-    def submit_attempt(self, answer: object, *, conversation_id: object = None,
+    def submit_attempt(self, answer: object, *, conversation_id: object = None, expected_workspace=None,
                        paths=None, prediction=None, confidence=None, observed_result=None, mode_revision=None) -> dict[str, Any]:
         with self.lock:
             self._require_project_locked()
             self._assert_idle_locked()
             self._check_target_locked(conversation_id, mode_revision)
             self.session.require_teaching()
-            artifacts = capture_artifacts(self.session.load_config(), paths)
+            artifacts = capture_artifacts(self._attachment_config_locked(expected_workspace), paths)
             self.session.send(answer, intent="attempt", artifacts=artifacts,
                               prediction=prediction, confidence=confidence,
                               observed_result=observed_result)

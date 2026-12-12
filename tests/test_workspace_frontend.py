@@ -32,7 +32,8 @@ def test_delayed_state_cannot_switch_chat_or_permission_and_sending_keeps_explic
     script = r'''
 const assert = require('node:assert/strict');
 const stub = () => {};
-const ui = {data: null, drafts: new Map(), attachmentDrafts: new Map(), composing: false, retiredEpochs: new Set()};
+const ui = {data: null, drafts: new Map(), attachmentDrafts: new Map(), attachmentWorkspaces: new Map(),
+  evidenceDrafts: new Map(), composing: false, retiredEpochs: new Set()};
 const message = {value: 'draft B'};
 const els = new Proxy({message}, {get: (target, key) => target[key] ||= {disabled: false, hidden: false, open: false}});
 const document = {body: {classList: {toggle: stub}}, querySelectorAll: () => []};

@@ -6,6 +6,7 @@ import argparse
 import ctypes
 import threading
 import sys
+import webbrowser
 from pathlib import Path
 
 import webview
@@ -16,15 +17,33 @@ from agent.conversations import ConversationStore
 from agent.data_lock import DataDirectoryLockError
 from agent.desktop_runtime import ensure_webview2
 from agent.tutor_agent import TutorAgent
-from config import APP_VERSION, DEFAULT_BASE_URL, DEFAULT_MODEL, Settings
+from agent.update_check import UpdateChecker
+from config import APP_VERSION, DEFAULT_BASE_URL, DEFAULT_MODEL, PROJECT_ROOT, Settings
 from web_ui import MoreThanDoneHTTPServer
 
 
 class DesktopAPI:
-    """Expose the native workspace folder picker to the local workbench."""
+    """Native folder picker and desktop release checks."""
 
-    def __init__(self) -> None:
+    def __init__(self, data_root: Path | None = None) -> None:
         self._window = None
+        self._updates = UpdateChecker(data_root or PROJECT_ROOT / "data")
+        self._release_url = ""
+
+    def update_status(self) -> dict:
+        return self._updates.status()
+
+    def check_updates(self, automatic: bool = False) -> dict:
+        result = self._updates.check(automatic)
+        if result["available"]:
+            self._release_url = result["url"]
+        return result
+
+    def configure_updates(self, auto: bool | None = None, skip: str | None = None) -> dict:
+        return self._updates.configure(auto, skip)
+
+    def open_release(self) -> bool:
+        return bool(self._release_url) and webbrowser.open(self._release_url)
 
     def choose_workspace(self, directory: str = "") -> str | None:
         if self._window is None:
@@ -91,7 +110,7 @@ def main() -> int:
     url = f"http://127.0.0.1:{port}{path}"
 
     try:
-        desktop_api = DesktopAPI()
+        desktop_api = DesktopAPI(data_root)
         desktop_api._window = webview.create_window(
             f"More Than Done {APP_VERSION}",
             url,

@@ -73,6 +73,7 @@ const els = {
   reject: $("#reject"),
   chatForm: $("#chat-form"),
   message: $("#message"),
+  draftStatus: $("#draft-status"),
   webSearch: $("#web-search"),
   addAttachment: $("#add-attachment"), attachmentInput: $("#attachment-input"),
   attachmentChips: $("#attachment-chips"), attachmentPicker: $("#attachment-picker"),
@@ -88,6 +89,9 @@ const els = {
   settingsWorkspace: $("#settings-workspace"),
   settingClearKey: $("#setting-clear-key"),
   saveSettings: $("#save-settings"),
+  testConnection: $("#test-connection"), connectionResult: $("#connection-result"),
+  updateSection: $("#desktop-updates"), autoUpdates: $("#auto-updates"), checkUpdates: $("#check-updates"),
+  updateResult: $("#update-result"), updateBadge: $("#update-badge"), releasePreview: $("#release-preview"),
   projectDialog: $("#project-dialog"),
   projectForm: $("#project-form"),
   projectNameInput: $("#project-name-input"),
@@ -159,7 +163,10 @@ const ui = {
   deleting: false,
   editingConversationId: null,
   drafts: new Map(),
+  filesToReselect: new Set(),
+  queueDraft, draftTimer: null, draftWrite: Promise.resolve(),
   attachmentDrafts: new Map(),
+  attachmentWorkspaces: new Map(),
   mention: null,
   filePickerTarget: null,
   choiceCards: new Map(),
@@ -352,6 +359,79 @@ function composerDraftKey(data = ui.data) {
   return data?.active_conversation_id ? `${data.active_conversation_id}|${data.agent_mode || "teach"}` : null;
 }
 
+function queueDraft(immediate = false) {
+  if (!composerDraftKey()) return;
+  clearTimeout(ui.draftTimer);
+  els.draftStatus.textContent = ui.filesToReselect.has(composerDraftKey()) ? "请重新选择文件" : "";
+  ui.draftTimer = setTimeout(flushDraft, 1000);
+  if (immediate === true) flushDraft();
+}
+
+function flushDraft() {
+  if (!ui.draftTimer) return;
+  clearTimeout(ui.draftTimer);
+  ui.draftTimer = null;
+  const key = composerDraftKey();
+  const mode = ui.data.agent_mode || "teach";
+  const draft = {text: els.message.value};
+  if (mode === "teach") {
+    draft.step_id = ui.data.lesson?.current_step?.id || "";
+    if (!els.attemptPrediction.readOnly) {
+      draft.prediction = els.attemptPrediction.value;
+      draft.confidence = els.attemptConfidence.value;
+    }
+    draft.observed_result = els.attemptObservedResult.value;
+  }
+  // A recovered draft must never read an old path or silently reattach a private local file.
+  const selected = ui.attachmentDrafts.get(key)?.length || (mode === "teach" && els.evidencePaths.value.trim());
+  if (selected || !(draft.text || draft.prediction || draft.confidence || draft.observed_result)) ui.filesToReselect.delete(key);
+  draft.reselect_files = Boolean(selected || ui.filesToReselect.has(key));
+  const body = JSON.stringify({conversation_id: ui.data.active_conversation_id, mode, draft});
+  const hasContent = draft.text || draft.prediction || draft.confidence || draft.observed_result || draft.reselect_files;
+  // Serialize writes so an older autosave cannot arrive after a successful send.
+  const write = ui.draftWrite.then(() => api("/api/workspace/draft", {
+    method: "POST", body, keepalive: new Blob([body]).size < 64000,
+  })).then(() => {
+    if (ui.draftWrite !== write || ui.draftTimer || key !== composerDraftKey()) return;
+    els.draftStatus.className = "draft-status";
+    const reminder = ui.filesToReselect.has(key) ? " · 请重新选择文件" : " · 重启后需重新选择文件";
+    els.draftStatus.textContent = hasContent ? "草稿已保存到本机" + (draft.reselect_files ? reminder : "") : "";
+  }).catch(() => {
+    if (key !== composerDraftKey()) { toast("上一份草稿未能保存到本机。", true); return; }
+    els.draftStatus.className = "draft-status error";
+    els.draftStatus.textContent = "草稿保存失败，请在关闭前复制文字。";
+  });
+  ui.draftWrite = write;
+}
+
+function syncAttachmentWorkspace(data) {
+  const id = data.active_conversation_id;
+  const workspace = data.active_project?.workspace;
+  if (!id || !workspace) return false;
+  // An inactive conversation may have moved since we last opened its drafts.
+  const previous = ui.attachmentWorkspaces.get(id);
+  ui.attachmentWorkspaces.set(id, workspace);
+  if (!previous || previous === workspace) return false;
+  let removed = false;
+  for (const mode of ["teach", "do"]) {
+    const key = id + "|" + mode;
+    if (ui.attachmentDrafts.get(key)?.length) removed = true;
+    ui.attachmentDrafts.delete(key);
+  }
+  for (const [key, draft] of ui.evidenceDrafts) {
+    if (key.startsWith(id + "|") && draft.paths) {
+      draft.paths = "";
+      removed = true;
+    }
+  }
+  if (ui.evidenceConversationId === id && els.evidencePaths.value) {
+    els.evidencePaths.value = "";
+    removed = true;
+  }
+  if (removed) toast("工作区已变更。已保留文字，请重新选择附件和作品文件。");
+  return true;
+}
+
 function applyState(data) {
   if (ui.retiredEpochs.has(data.state_epoch)) return;
   if (ui.data?.state_epoch === data.state_epoch && (data.version ?? 0) < (ui.data?.version ?? 0)) return;
@@ -361,14 +441,31 @@ function applyState(data) {
   const nextDraft = composerDraftKey(data);
   if (previousDraft !== nextDraft || ui.data?.state_epoch !== data.state_epoch) els.webSearch.checked = false;
   if (previousDraft !== nextDraft) {
+    flushDraft();
     if (previousDraft) ui.drafts.set(previousDraft, els.message.value);
-    els.message.value = ui.drafts.get(nextDraft) || "";
+    const saved = !ui.drafts.has(nextDraft) && data.draft;
+    els.message.value = ui.drafts.get(nextDraft) ?? (saved?.text || "");
+    els.draftStatus.className = "draft-status";
+    els.draftStatus.textContent = "";
+    if (saved && Object.keys(saved).length) {
+      if (saved.reselect_files) ui.filesToReselect.add(nextDraft);
+      els.draftStatus.textContent = "已恢复上次草稿";
+      const step = data.lesson?.current_step?.id || "";
+      if ((saved.step_id || "") === step && (saved.prediction || saved.confidence || saved.observed_result)) {
+        const key = data.active_conversation_id + "|" + step;
+        ui.evidenceDrafts.set(key, saved);
+        if (ui.evidenceStepKey === key) ui.evidenceStepKey = null;
+      }
+    }
+    if (ui.filesToReselect?.has(nextDraft)) els.draftStatus.textContent = "已恢复草稿，请重新选择文件";
     resizeComposer();
   }
+  const workspaceChanged = syncAttachmentWorkspace(data);
   ui.data = data;
-  if (previousDraft !== nextDraft) {
+  if (previousDraft !== nextDraft || workspaceChanged) {
     closeAttachmentPicker();
     renderAttachments();
+    if (workspaceChanged) ui.queueDraft?.();
   }
   const config = data.config || {};
   const busy = isBusy(data.status);
@@ -1643,14 +1740,27 @@ async function submitAttempt() {
   if (!answer) { toast("先写下你的思路、操作或观察到的结果。", true); els.message.focus(); return; }
   try {
     const evidence = attemptEvidencePayload();
+    const draftKey = composerDraftKey();
+    const attachments = ui.attachmentDrafts.get(draftKey);
+    if (attachments?.length) {
+      if (attachments.some(file => !file.path)) {
+        throw new Error("本机附件仅用于聊天。请移除后用 @ 选择工作区文件，再提交作品。");
+      }
+      evidence.paths = [...new Set([...evidence.paths, ...attachments.map(file => file.path)])];
+      if (evidence.paths.length > 3) throw new Error("作品与附件合计最多 3 个文件，请移除多余文件。");
+      if (!window.confirm("将以下工作区文件作为作品提交并保存快照，确认提交吗？\n\n" + evidence.paths.join("\n"))) return;
+    }
+    if (evidence.paths.length) evidence.expected_workspace = ui.data.active_project.workspace;
     const conversationId = ui.data?.active_conversation_id;
     const draft = evidenceFormValues();
     const sent = await submitComposer("/api/workspace/learning/attempt", {answer, ...evidence});
+    if (sent && attachments?.length) clearSentAttachments(draftKey, attachments);
     if (sent && conversationId === ui.data?.active_conversation_id && JSON.stringify(evidenceFormValues()) === JSON.stringify(draft)) {
       const recorded = ui.data?.lesson?.pending_prediction;
       const fields = recorded ? [els.evidencePaths, els.attemptObservedResult] : [els.evidencePaths, els.attemptPrediction, els.attemptConfidence, els.attemptObservedResult];
       for (const element of fields) element.value = "";
     }
+    if (sent && draftKey === composerDraftKey()) ui.queueDraft?.(true);
   } catch (error) { toast(error.message, true); }
 }
 
@@ -1713,6 +1823,7 @@ function renderAttachments() {
     remove.addEventListener("click", () => {
       ui.attachmentDrafts.set(draftKey, files.filter((_, i) => i !== index));
       renderAttachments();
+      ui.queueDraft?.();
       els.message.focus();
     });
     chip.append(label, remove);
@@ -1734,6 +1845,7 @@ function addAttachments(files) {
   }
   ui.attachmentDrafts.set(draftKey, draft);
   renderAttachments();
+  ui.queueDraft?.();
   return true;
 }
 
@@ -1743,6 +1855,7 @@ async function readLocalAttachments() {
   const target = ui.filePickerTarget;
   ui.filePickerTarget = null;
   const current = () => target && !ui.switchingMode && target.draftKey === composerDraftKey()
+    && target.workspace === ui.data?.active_project?.workspace
     && target.modeRevision === (ui.data?.mode_revision ?? 0);
   if (!files.length || !current()) return;
   if (files.length + (ui.attachmentDrafts.get(target.draftKey)?.length || 0) > 3) {
@@ -1780,7 +1893,7 @@ function updateAttachmentPicker() {
   const conversationId = ui.data?.active_conversation_id;
   if (!match || !conversationId) return;
   const start = selectionStart - match[1].length;
-  const end = selectionStart + value.slice(selectionStart).match(/^[^\s@＠]*/u)[0].length;
+  const end = selectionStart;
   const mention = {start, end, value};
   ui.mention = mention;
   els.attachmentStatus.textContent = "正在查找工作区文件…";
@@ -1804,6 +1917,7 @@ function updateAttachmentPicker() {
         option.addEventListener("click", () => {
           if (ui.mention !== mention || els.message.value !== value || !addAttachments([{path}])) return;
           els.message.setRangeText("", start, end, "end");
+          ui.queueDraft?.();
           closeAttachmentPicker();
           resizeComposer();
           els.message.focus();
@@ -1849,14 +1963,21 @@ async function sendMessage(event) {
   if (!text && !attachments?.length) return;
   const payload = {message: text || "请概述这些附件的内容。"};
   if (search) payload.web_search = true;
-  if (attachments?.length) payload.attachments = attachments;
-  const sent = await submitComposer("/api/workspace/chat", payload);
-  if (sent && attachments?.length) {
-    const remaining = (ui.attachmentDrafts.get(draftKey) || []).filter(file => !attachments.includes(file));
-    if (remaining.length) ui.attachmentDrafts.set(draftKey, remaining);
-    else ui.attachmentDrafts.delete(draftKey);
-    if (draftKey === composerDraftKey()) renderAttachments();
+  if (attachments?.length) {
+    payload.attachments = attachments;
+    if (ui.data.active_project?.workspace) payload.expected_workspace = ui.data.active_project.workspace;
   }
+  const sent = await submitComposer("/api/workspace/chat", payload);
+  if (sent && attachments?.length) clearSentAttachments(draftKey, attachments);
+  if (sent && draftKey === composerDraftKey()) ui.queueDraft?.(true);
+}
+
+function clearSentAttachments(draftKey, attachments) {
+  const remaining = (ui.attachmentDrafts.get(draftKey) || []).filter(file => !attachments.includes(file));
+  if (remaining.length) ui.attachmentDrafts.set(draftKey, remaining);
+  else ui.attachmentDrafts.delete(draftKey);
+  if (draftKey === composerDraftKey()) renderAttachments();
+  ui.queueDraft?.();
 }
 
 async function submitComposer(path, payload, {preserveDraft = false} = {}) {
@@ -1878,6 +1999,7 @@ async function submitComposer(path, payload, {preserveDraft = false} = {}) {
       body: JSON.stringify({mode_revision: modeRevision, ...payload, conversation_id: conversationId}),
     });
     if (!preserveDraft) {
+      ui.filesToReselect?.delete(draftKey);
       // A new draft may have been typed while the request was in flight.
       if (ui.data?.active_conversation_id === conversationId && (ui.data.mode_revision ?? 0) === modeRevision && els.message.value === sentDraft) els.message.value = "";
       else if (ui.drafts.get(draftKey) === sentDraft) ui.drafts.delete(draftKey);
@@ -1959,6 +2081,95 @@ async function saveTopbarConfig() {
 
 /* ---------- settings dialog ---------- */
 
+const connectionHint = els.connectionResult.textContent;
+let connectionRevision = 0;
+
+function resetConnectionResult() {
+  connectionRevision++;
+  els.connectionResult.className = "dialog-note";
+  els.connectionResult.textContent = connectionHint;
+}
+
+async function testConnection() {
+  const revision = ++connectionRevision;
+  els.testConnection.disabled = true;
+  els.connectionResult.className = "dialog-note";
+  els.connectionResult.textContent = "正在测试当前模型…";
+  try {
+    const result = await api("/api/workspace/test-connection", {
+      method: "POST",
+      body: JSON.stringify({api_key: els.settingsApiKey.value, base_url: els.settingsBaseUrl.value,
+        clear_api_key: els.settingClearKey.checked}),
+    });
+    if (revision !== connectionRevision) return;
+    els.connectionResult.className = "dialog-note " + (result.ok ? "success" : "error");
+    els.connectionResult.textContent = result.ok
+      ? `连接成功 · ${result.model} · ${result.elapsed_ms} ms` : result.message;
+  } catch (error) {
+    if (revision !== connectionRevision) return;
+    els.connectionResult.className = "dialog-note error";
+    els.connectionResult.textContent = error.message;
+  } finally {
+    els.testConnection.disabled = false;
+  }
+}
+
+function showUpdateStatus(status) {
+  $("#current-version").textContent = "当前版本 v" + status.current;
+  els.autoUpdates.checked = status.auto;
+  els.updateResult.className = status.ok ? "dialog-note" : "dialog-note error";
+  const checked = status.last_check ? "上次检查 " + new Date(status.last_check).toLocaleString("zh-CN") : "";
+  els.updateResult.textContent = status.message || checked;
+}
+
+async function checkUpdates(automatic) {
+  const bridge = window.pywebview?.api;
+  if (!bridge?.check_updates || els.checkUpdates.disabled) return;
+  els.checkUpdates.disabled = true;
+  try {
+    if (automatic) {
+      showUpdateStatus(await bridge.update_status());
+      els.updateSection.hidden = false;
+    }
+    els.updateResult.textContent = "正在检查 GitHub 发行版…";
+    const result = await bridge.check_updates(automatic);
+    els.updateSection.hidden = false;
+    showUpdateStatus(result);
+    if (!result.ok) return;
+    els.releasePreview.hidden = els.updateBadge.hidden = !result.available;
+    if (result.available) {
+      els.releasePreview.dataset.version = result.version;
+      $("#release-version").textContent = "发现新版本 v" + result.version;
+      $("#release-notes").textContent = result.notes || "请到 GitHub 查看本次更新内容。";
+      if (automatic) toast("发现新版本 v" + result.version + "，请在「设置与权限」中查看。");
+    }
+  } catch {
+    els.updateSection.hidden = false;
+    els.updateResult.textContent = "暂时无法检查更新，请稍后重试。";
+  } finally {
+    els.checkUpdates.disabled = false;
+  }
+}
+
+async function configureUpdates(skip) {
+  els.autoUpdates.disabled = true;
+  const auto = els.autoUpdates.checked;
+  try {
+    const result = await window.pywebview.api.configure_updates(skip ? null : auto,
+      skip ? els.releasePreview.dataset.version : null);
+    showUpdateStatus(result);
+    if (skip && result.ok) {
+      els.releasePreview.hidden = els.updateBadge.hidden = true;
+      els.updateResult.textContent = "已跳过 v" + result.skipped + "，仍可手动检查。";
+    }
+  } catch {
+    if (!skip) els.autoUpdates.checked = !auto;
+    els.updateResult.textContent = "无法保存更新设置。";
+  } finally {
+    els.autoUpdates.disabled = false;
+  }
+}
+
 function openSettings() {
   const data = ui.data;
   if (!data) return;
@@ -1971,6 +2182,7 @@ function openSettings() {
   els.settingsContextWindow.value = config.context_window ?? 96000;
   els.settingsWorkspace.textContent = data.active_project?.workspace || "未选择";
   els.settingClearKey.checked = false;
+  resetConnectionResult();
   els.settingsPermissionSummary.textContent = `操作权限：${permissionLabel(config)}。在输入框下方的权限菜单中切换。`;
   els.settingsDialog.showModal();
 }
@@ -2143,13 +2355,19 @@ els.message.addEventListener("keydown", (event) => {
 els.message.addEventListener("compositionstart", () => { ui.composing = true; closeAttachmentPicker(); });
 els.message.addEventListener("compositionend", () => { ui.composing = false; resizeComposer(); updateAttachmentPicker(); });
 els.message.addEventListener("input", () => { resizeComposer(); updateAttachmentPicker(); });
+for (const field of [els.message, els.evidencePaths, els.attemptPrediction, els.attemptConfidence, els.attemptObservedResult]) {
+  field.addEventListener("input", queueDraft);
+  field.addEventListener("blur", flushDraft);
+}
+window.addEventListener("pagehide", flushDraft);
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushDraft(); });
 els.message.addEventListener("click", updateAttachmentPicker);
 els.message.addEventListener("keyup", event => {
   if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) updateAttachmentPicker();
 });
 els.attachmentResults.addEventListener("keydown", attachmentPickerKey);
 els.addAttachment.addEventListener("click", () => {
-  ui.filePickerTarget = {draftKey: composerDraftKey(), modeRevision: ui.data?.mode_revision ?? 0};
+  ui.filePickerTarget = {draftKey: composerDraftKey(), modeRevision: ui.data?.mode_revision ?? 0, workspace: ui.data?.active_project?.workspace};
   els.attachmentInput.click();
 });
 els.attachmentInput.addEventListener("change", readLocalAttachments);
@@ -2212,6 +2430,18 @@ els.permissionMenu.addEventListener("keydown", event => {
   }
 });
 els.saveSettings.addEventListener("click", saveSettings);
+els.testConnection.addEventListener("click", testConnection);
+for (const field of [els.settingsApiKey, els.settingsBaseUrl, els.settingClearKey]) {
+  field.addEventListener("input", resetConnectionResult);
+}
+els.settingsDialog.addEventListener("close", () => { els.settingsApiKey.value = ""; resetConnectionResult(); });
+els.checkUpdates.addEventListener("click", () => checkUpdates(false));
+els.autoUpdates.addEventListener("change", () => configureUpdates(false));
+$("#skip-release").addEventListener("click", () => configureUpdates(true));
+$("#open-release").addEventListener("click", async () => {
+  try { if (await window.pywebview.api.open_release()) return; } catch {}
+  els.updateResult.textContent = "无法打开浏览器，请访问 https://github.com/oucdc/More-Than-Done/releases";
+});
 els.createProject.addEventListener("click", createProject);
 els.approve.addEventListener("click", () => approve(true));
 els.reject.addEventListener("click", () => approve(false));
@@ -2250,7 +2480,9 @@ els.viewRetainedLearning.addEventListener("click", () => { els.portfolioDialog.s
 for (const chip of document.querySelectorAll(".welcome-chips button")) {
   chip.addEventListener("click", () => {
     if (!ui.data?.active_project) { openProjectDialog(); return; }
+    if (els.message.value.trim() && !window.confirm("用示例替换当前草稿吗？")) return;
     els.message.value = chip.dataset.prompt || "";
+    queueDraft();
     resizeComposer();
     els.message.focus();
   });
@@ -2271,7 +2503,9 @@ async function boot() {
   if (window.location.hash === "#settings") openSettings();
   if (window.location.hash === "#project") openProjectDialog();
   connectEvents();
+  if (window.pywebview?.api?.check_updates) checkUpdates(true);
+  else window.addEventListener("pywebviewready", () => checkUpdates(true), {once: true});
 }
 
-window.addEventListener("beforeunload", () => ui.eventSource?.close());
+window.addEventListener("beforeunload", () => { flushDraft(); ui.eventSource?.close(); });
 boot();

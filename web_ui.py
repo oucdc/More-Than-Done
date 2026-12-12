@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlparse
 import webbrowser
 
 from agent.agent_config import AgentConfigError, AgentConfigStore
+from agent.connection_check import check_connection
 from agent.conversations import ConversationStore, ConversationStoreError
 from agent.data_lock import DataDirectoryLock, DataDirectoryLockError
 from agent.llm_client import LLMClient
@@ -359,7 +360,7 @@ class MoreThanDoneRequestHandler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError as exc:
             raise ValueError("请求长度无效。") from exc
-        max_bytes = 500_000 if self.path == "/api/workspace/chat" else MAX_REQUEST_BYTES
+        max_bytes = 500_000 if self.path in {"/api/workspace/chat", "/api/workspace/draft"} else MAX_REQUEST_BYTES
         if length < 0 or length > max_bytes:
             raise ValueError("请求内容过大。")
         try:
@@ -559,6 +560,16 @@ class MoreThanDoneRequestHandler(BaseHTTPRequestHandler):
                     state = self.server.workspace.edit_conversation(payload.get("id"), payload.get("action"), payload.get("value"))
                 elif self.path == "/api/workspace/config":
                     state = self.server.workspace.save_config(payload)
+                elif self.path == "/api/workspace/test-connection":
+                    state = check_connection(self.server.agent_config, payload)
+                elif self.path == "/api/workspace/draft":
+                    state = self.server.workspace.save_draft(payload)
+                    # A final autosave can outlive the closing WebView.
+                    try:
+                        self._json(200, state)
+                    except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                        pass
+                    return
                 elif self.path == "/api/workspace/mode":
                     state = self.server.workspace.set_mode(
                         payload.get("mode"), conversation_id=payload.get("conversation_id") or "",
@@ -566,6 +577,7 @@ class MoreThanDoneRequestHandler(BaseHTTPRequestHandler):
                 elif self.path == "/api/workspace/chat":
                     state = self.server.workspace.send(payload.get("message"), conversation_id=payload.get("conversation_id") or "",
                                                        mode_revision=payload.get("mode_revision"),
+                                                       expected_workspace=payload.get("expected_workspace"),
                                                        attachments=payload.get("attachments"),
                                                        web_search=payload.get("web_search", False))
                 elif self.path == "/api/workspace/chat/choice":
@@ -588,6 +600,7 @@ class MoreThanDoneRequestHandler(BaseHTTPRequestHandler):
                     state = self.server.workspace.submit_attempt(
                         payload.get("answer"), conversation_id=payload.get("conversation_id") or "",
                         mode_revision=payload.get("mode_revision"),
+                        expected_workspace=payload.get("expected_workspace"),
                         paths=payload.get("paths"), prediction=payload.get("prediction"),
                         confidence=payload.get("confidence"), observed_result=payload.get("observed_result"))
                 elif self.path == "/api/workspace/learning/challenge":
